@@ -2738,7 +2738,15 @@ jobs:
           # them (the App, 2026-12-18) -- under the owner's PAT GitHub had
           # dropped the self-request silently. See the comment above for why
           # the owner, and why this is non-fatal.
-          if [ "$armed" != true ]; then
+          # Armed is not enough when a dispatch above failed: under
+          # GITHUB_TOKEN nothing else starts those checks, so the required
+          # ones wait on a person, and auto-merge with them (Codex,
+          # rust-update#44).
+          stuck=false
+          if [ "$NONDEFAULT_TOKEN" != true ] && { [ "$ci_started" != true ] || [ "$check_started" != true ] || [ -n "$undispatched" ]; }; then
+            stuck=true
+          fi
+          if [ "$armed" != true ] || [ "$stuck" = true ]; then
             reviewer="$GITHUB_REPOSITORY_OWNER"
             if ! gh pr edit "$pr" --add-assignee "$reviewer" --add-reviewer "$reviewer"; then
               echo "Could not assign or request review from @$reviewer — the PR is open and needs a look." \

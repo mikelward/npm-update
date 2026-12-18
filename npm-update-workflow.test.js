@@ -868,7 +868,7 @@ describe("npm-update reusable workflow", () => {
       const bin = join(tmp, "bin");
       mkdirSync(bin);
       const calls = join(tmp, "calls.txt");
-      const run = (passed, mergeExit) => {
+      const run = (passed, mergeExit, dispatch = {}) => {
         writeFileSync(
           join(bin, "gh"),
           `#!/bin/sh\necho "$*" >> '${calls}'\ncase "$1 $2" in "pr merge") exit ${mergeExit};; esac\n`,
@@ -880,6 +880,11 @@ describe("npm-update reusable workflow", () => {
             ...process.env,
             PATH: `${bin}:${process.env.PATH}`,
             PASSED: passed,
+            NONDEFAULT_TOKEN: "true",
+            ci_started: "false",
+            check_started: "false",
+            undispatched: "",
+            ...dispatch,
             pr: "7",
             GITHUB_REPOSITORY_OWNER: "example",
             GITHUB_STEP_SUMMARY: join(tmp, "summary.md"),
@@ -891,6 +896,13 @@ describe("npm-update reusable workflow", () => {
       expect(run("true", 0)).toEqual(["pr merge --auto --rebase 7"]);
       expect(run("true", 1)).toEqual(["pr merge --auto --rebase 7", assign]);
       expect(run("false", 0)).toEqual([assign]);
+      // Under GITHUB_TOKEN, a dispatch that failed leaves required checks
+      // nothing will start: armed or not, a human has to act.
+      const opened = { NONDEFAULT_TOKEN: "false", ci_started: "true", check_started: "true" };
+      expect(run("true", 0, opened)).toEqual(["pr merge --auto --rebase 7"]);
+      expect(run("true", 0, { ...opened, ci_started: "false" })).toEqual(["pr merge --auto --rebase 7", assign]);
+      expect(run("true", 0, { ...opened, check_started: "false" })).toEqual(["pr merge --auto --rebase 7", assign]);
+      expect(run("true", 0, { ...opened, undispatched: "`x.yml`" })).toEqual(["pr merge --auto --rebase 7", assign]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
