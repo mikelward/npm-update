@@ -121,6 +121,14 @@ Supplying one half of the App pair without the other is refused rather than
 falling back, since a silent fallback reads as "the App is wired up" while
 the batch quietly goes on opening pull requests that start no workflows.
 
+A credential GitHub rejects outright (HTTP 401: an expired or revoked PAT)
+is the one case that does fall back, loudly: the publish job checks it before
+pushing, opens the batch as `GITHUB_TOKEN` with the dispatches above, and
+puts a warning naming where to renew it at the top of the PR body. Without
+that, a dead PAT failed every batch at its first push, and the only sign was
+a red scheduled run (five weeks from 2026-11-21). Any other failure to check
+the credential stops the run.
+
 All three are optional. A consumer that supplies none keeps today's behavior
 exactly: `GITHUB_TOKEN`, plus the dispatches above. The dispatches stay
 either way — harmless once redundant, and the fallback when no credential is
