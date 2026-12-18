@@ -964,8 +964,85 @@ describe("the credential the pull request is opened with", () => {
   it("resolves PAT, then App token, then GITHUB_TOKEN for the push and the PR", () => {
     const step = publish.steps.find((s) => s.name === "Open the pull request");
     expect(step.env.GH_TOKEN).toBe(
-      "${{ env.PAT || steps.app-token.outputs.token || github.token }}",
+      "${{ steps.credential.outputs.rejected != 'true' && (env.PAT || steps.app-token.outputs.token) || github.token }}",
     );
+  });
+
+  it("checks the credential before using it, and only when there is one", () => {
+    // From 2026-11-21 an expired PAT failed every consumer's push for five
+    // weeks with nothing but a red scheduled run to show for it.
+    const step = publish.steps.find((s) => s.name === "Check the batch credential still works");
+    expect(step === undefined).toBe(false);
+    expect(step.id).toBe("credential");
+    expect(step.if).toBe("env.PAT != '' || steps.app-token.outputs.token != ''");
+    expect(step.env.GH_TOKEN).toBe("${{ env.PAT || steps.app-token.outputs.token }}");
+    const names = publish.steps.map((s) => s.name);
+    expect(names.indexOf("Check the batch credential still works")).toBe(
+      names.indexOf("Open the pull request") - 1,
+    );
+  });
+
+  it("falls back on a dead credential, and stops on any other failure", () => {
+    const step = publish.steps.find((s) => s.name === "Check the batch credential still works");
+    const tmp = mkdtempSync(join(tmpdir(), "npm-update-credential-"));
+    try {
+      const bin = join(tmp, "bin");
+      mkdirSync(bin);
+      const runCase = (exit, stderr) => {
+        writeFileSync(
+          join(bin, "gh"),
+          `#!/bin/sh\nprintf '%s\\n' '${stderr}' >&2\nexit ${exit}\n`,
+          { mode: 0o755 },
+        );
+        const outPath = join(tmp, "out.txt");
+        writeFileSync(outPath, "");
+        let code = 0;
+        try {
+          execFileSync("bash", ["-c", step.run], {
+            cwd: tmp,
+            stdio: "pipe",
+            env: {
+              ...process.env,
+              PATH: `${bin}:${process.env.PATH}`,
+              GITHUB_OUTPUT: outPath,
+              GITHUB_REPOSITORY: "example/repo",
+            },
+          });
+        } catch (e) {
+          code = e.status;
+        }
+        return { code, out: readFileSync(outPath, "utf8") };
+      };
+      expect(runCase(0, "")).toEqual({ code: 0, out: "rejected=false\n" });
+      expect(runCase(1, "gh: Bad credentials (HTTP 401)")).toEqual({
+        code: 0,
+        out: "rejected=true\n",
+      });
+      // Not a dead token, so no guess about which credential to use.
+      expect(runCase(1, "gh: Server Error (HTTP 502)")).toEqual({ code: 1, out: "" });
+      expect(runCase(1, "error connecting to api.github.com")).toEqual({ code: 1, out: "" });
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("warns at the top of the body when it fell back from a dead credential", () => {
+    const step = publish.steps.find((s) => s.name === "Open the pull request");
+    expect(step.env.CREDENTIAL_REJECTED).toBe("${{ steps.credential.outputs.rejected == 'true' }}");
+    expect(step.env.CREDENTIAL_ENVIRONMENT).toBe("${{ inputs.environment }}");
+    const block = step.run.slice(
+      step.run.indexOf('if [ "$CREDENTIAL_REJECTED" = true ]; then'),
+      step.run.indexOf('echo "$resolve'),
+    );
+    const render = (rejected, environment) =>
+      execFileSync("bash", ["-c", `set -euo pipefail\n{\n${block}\n}`], {
+        env: { ...process.env, CREDENTIAL_REJECTED: rejected, CREDENTIAL_ENVIRONMENT: environment },
+      }).toString();
+    expect(render("true", "npm-update")).toContain(
+      "Renew it in\n> this repository's `npm-update` environment",
+    );
+    expect(render("true", "")).toContain("this repository's secrets");
+    expect(render("false", "npm-update")).toBe("");
   });
 
   it("keeps the dispatches on GITHUB_TOKEN, so no consumer PAT needs Actions scope", () => {
@@ -994,7 +1071,7 @@ describe("the credential the pull request is opened with", () => {
     // there.
     const step = publish.steps.find((s) => s.name === "Open the pull request");
     expect(step.env.NONDEFAULT_TOKEN).toBe(
-      "${{ env.PAT != '' || steps.app-token.outputs.token != '' }}",
+      "${{ steps.credential.outputs.rejected != 'true' && (env.PAT != '' || steps.app-token.outputs.token != '') }}",
     );
     expect(step.run).toContain('if [ "$NONDEFAULT_TOKEN" = true ]; then');
     expect(step.run).toContain("opened'");

@@ -2231,6 +2231,34 @@ jobs:
             exit 1
           fi
 
+      # A stored PAT expires or is revoked and nothing else here notices: from
+      # 2026-11-21 every consumer's batch died at its first push with "Invalid
+      # username or token", one red scheduled run a week that nobody read, and
+      # five weeks of updates (security fixes included) never opened a PR.
+      # So ask GitHub first. A 401 means the credential itself is dead, and
+      # the batch falls back to GITHUB_TOKEN -- whose PR the dispatches below
+      # already cover -- and says so at the top of the body, where the
+      # assignee reads it. Anything else (a network or API failure) stops the
+      # run rather than guessing which credential to use.
+      - name: Check the batch credential still works
+        id: credential
+        if: env.PAT != '' || steps.app-token.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ env.PAT || steps.app-token.outputs.token }}
+        run: |
+          set -uo pipefail
+          err=$(mktemp)
+          if gh api "repos/${GITHUB_REPOSITORY}" --jq .id >/dev/null 2>"$err"; then
+            echo 'rejected=false' >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 401' "$err"; then
+            echo "::warning::GitHub rejected the batch credential (HTTP 401): it has expired or been revoked. Opening this batch's PR as GITHUB_TOKEN instead; renew the credential in this repository's environment."
+            echo 'rejected=true' >> "$GITHUB_OUTPUT"
+          else
+            cat "$err" >&2
+            echo "::error::Could not check the batch credential (not a 401, so not a dead token) -- stopping rather than guessing which credential to use."
+            exit 1
+          fi
+
       - name: Open the pull request
         env:
           # The push and the `gh pr` calls below: the PAT if the caller
@@ -2238,7 +2266,11 @@ jobs:
           # identity is what decides whether the consumer's own
           # `on: pull_request` workflows run for this pull request at all —
           # see the note at the top of this file.
-          GH_TOKEN: ${{ env.PAT || steps.app-token.outputs.token || github.token }}
+          # A credential the check above found dead is skipped, so the batch
+          # still opens a PR (as GITHUB_TOKEN) instead of failing at the push.
+          GH_TOKEN: ${{ steps.credential.outputs.rejected != 'true' && (env.PAT || steps.app-token.outputs.token) || github.token }}
+          CREDENTIAL_REJECTED: ${{ steps.credential.outputs.rejected == 'true' }}
+          CREDENTIAL_ENVIRONMENT: ${{ inputs.environment }}
           # Always GITHUB_TOKEN, never the PAT or App token: the dispatches
           # below are Actions API writes, and `permission-contents` /
           # `permission-pull-requests` are all the minted token is granted.
@@ -2252,7 +2284,7 @@ jobs:
           # the two cases — telling a reviewer "CI does not start here on
           # its own" when it demonstrably did is a false account of what
           # verified this batch (Codex).
-          NONDEFAULT_TOKEN: ${{ env.PAT != '' || steps.app-token.outputs.token != '' }}
+          NONDEFAULT_TOKEN: ${{ steps.credential.outputs.rejected != 'true' && (env.PAT != '' || steps.app-token.outputs.token != '') }}
           # From THIS job's own "Derive the check verdict" step, not a
           # `needs.update.outputs.*` value — see AGENTS.md "Trust model".
           # `passed` also drives the auto-merge decision later in this same
@@ -2489,6 +2521,20 @@ jobs:
             resolve='`npm update --save`'
           fi
           {
+            if [ "$CREDENTIAL_REJECTED" = true ]; then
+              # An empty `environment` input reads the repository's own
+              # secrets, so name whichever place the credential came from.
+              if [ -n "${CREDENTIAL_ENVIRONMENT:-}" ]; then
+                where="this repository's \`$CREDENTIAL_ENVIRONMENT\` environment"
+              else
+                where="this repository's secrets"
+              fi
+              echo '> [!WARNING]'
+              echo '> **The batch credential has expired or been revoked** (GitHub answered'
+              echo '> HTTP 401), so this PR was opened as `GITHUB_TOKEN`. Renew it in'
+              echo "> $where, or every batch keeps falling back like this one."
+              echo
+            fi
             echo "$resolve — $scope moved to the newest version its"
             echo 'existing range in `package.json` allows. **No majors**: those need a'
             echo 'deliberate migration and this job cannot produce one.'

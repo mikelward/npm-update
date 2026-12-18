@@ -2,6 +2,15 @@
 
 Deferred work, recorded here so it isn't lost.
 
+## Decisions needing review
+
+- **A dead credential falls back to `GITHUB_TOKEN`** rather than failing the
+  run (2026-12-18). A failed run went unread for five weeks; a PR carrying a
+  warning is where the assignee already looks, and the dispatches keep its
+  checks running. This reverses, for a 401 only, the "refuse rather than
+  silently fall back" stance taken for a half-supplied App credential; the
+  fallback is not silent, so the reason for that stance does not apply.
+
 ## This repository
 
 - [ ] **Enable auto-merge** (Settings → General → Pull Requests → Allow
@@ -30,6 +39,23 @@ Deferred work, recorded here so it isn't lost.
       before it merged. Mirrors mikelward/stopdash#932.
 
 ## The extracted workflow
+
+- [ ] **Port the dead-credential fallback to gradle-update and rust-update.**
+      An expired PAT failed all three hubs' batches from 2026-11-21 (gradle's
+      at its "default branch moved" check, `gh: Bad credentials (HTTP 401)`);
+      this repository now checks the credential and falls back to
+      `GITHUB_TOKEN` with a warning in the PR body.
+- [ ] **A daily security run.** Between weekly batches, open the batch early
+      when `npm audit` reports a critical or high advisory whose fix is
+      within range and past the `.npmrc` cooldown.
+- [ ] **Report what `npm audit` still finds** in the PR body after the
+      update: advisories the batch could not fix (a major, a held-back
+      package, the cooldown) are otherwise invisible until someone audits by
+      hand.
+- [ ] **Keep its own PR moving.** Re-run the dispatched checks when they were
+      cancelled or `main` moved under them, and flag a batch PR still open
+      after a week (readmo's 2026-11-14 batch stalled on a cancelled `lanes`
+      run and was superseded by hand).
 
 - [ ] **Group the fallback through ordinary peer chains, not just lockstep
       ones.** The group re-apply's per-set fallback links declared names by
