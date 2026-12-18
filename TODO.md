@@ -40,11 +40,9 @@ Deferred work, recorded here so it isn't lost.
 
 ## The extracted workflow
 
-- [ ] **Port the dead-credential fallback to gradle-update and rust-update.**
-      An expired PAT failed all three hubs' batches from 2026-11-21 (gradle's
-      at its "default branch moved" check, `gh: Bad credentials (HTTP 401)`);
-      this repository now checks the credential and falls back to
-      `GITHUB_TOKEN` with a warning in the PR body.
+- [x] **Port the dead-credential fallback to gradle-update and rust-update.**
+      Done in gradle-update #58/#59 and rust-update #44, with the
+      review-only-when-needed change.
 - [ ] **A daily security run.** Between weekly batches, open the batch early
       when `npm audit` reports a critical or high advisory whose fix is
       within range and past the `.npmrc` cooldown.
