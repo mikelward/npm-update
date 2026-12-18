@@ -33,9 +33,10 @@ jobs:
       actions: write
 ```
 
-The consumer's own `ci.yml` needs a `workflow_dispatch` trigger too — the
-weekly PR is opened by `GITHUB_TOKEN`, which does not fire `on: pull_request`
-workflows, so the reusable workflow dispatches `ci.yml` (and
+The consumer's own `ci.yml` needs a `workflow_dispatch` trigger too — a
+weekly PR opened by `GITHUB_TOKEN` (no PAT or App credential supplied, or one
+GitHub rejected) does not fire `on: pull_request` workflows, so the reusable
+workflow dispatches `ci.yml` (and
 `codex-review-check.yml`, if the consumer runs mikelward/codex-review)
 against the branch explicitly once it is pushed. That dispatch passes a `pr`
 input (`gh workflow run ci.yml -f pr="$pr"`), naming the pull request the run
@@ -56,6 +57,10 @@ the checks the update job itself ran — not a crash (the dispatch is
 non-fatal and the PR body says so), but CI never starts on the PR either.
 `codex-review-check.yml` needs no such input — it dispatches with no `-f`
 at all.
+
+A PR opened with a PAT or the App starts its own `pull_request` round, so
+nothing is dispatched for it: a second `ci.yml` run in the PR's concurrency
+group cancelled the first and left a red check beside the green one.
 
 Declaring the input isn't the whole job — anywhere `ci.yml` itself resolves
 "which PR is this run for" (naming it in a status check, a docs-lane gate
