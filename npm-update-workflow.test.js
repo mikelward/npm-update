@@ -1061,6 +1061,59 @@ describe("the credential the pull request is opened with", () => {
     }
   });
 
+  it("dispatches nothing when a collaborator token opened the PR", () => {
+    // Its own pull_request round runs; a dispatched ci.yml carrying `pr`
+    // joined the PR's concurrency group and cancelled it, leaving a red
+    // `lanes` beside the green one (gedmap#225).
+    const step = publish.steps.find((s) => s.name === "Open the pull request");
+    const block = step.run.slice(
+      step.run.indexOf("ci_started=false"),
+      step.run.indexOf('done <<< "${DISPATCH_WORKFLOWS:-}"') +
+        'done <<< "${DISPATCH_WORKFLOWS:-}"\n          fi'.length,
+    );
+    const tmp = mkdtempSync(join(tmpdir(), "npm-update-dispatch-"));
+    try {
+      const bin = join(tmp, "bin");
+      mkdirSync(bin);
+      const calls = join(tmp, "calls.txt");
+      writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$*" >> '${calls}'\n`, { mode: 0o755 });
+      const run = (nondefault) => {
+        writeFileSync(calls, "");
+        const out = execFileSync(
+          "bash",
+          [
+            "-c",
+            `set -euo pipefail\n${block}\nprintf '%s|%s|%s' "$ci_started" "$check_started" "$undispatched"`,
+          ],
+          {
+            env: {
+              ...process.env,
+              PATH: `${bin}:${process.env.PATH}`,
+              NONDEFAULT_TOKEN: nondefault,
+              DEFAULT_TOKEN: "x",
+              DISPATCH_WORKFLOWS: "zizmor.yml\n",
+              GITHUB_STEP_SUMMARY: join(tmp, "summary.md"),
+              branch: "deps/update-2026-12-19",
+              pr: "7",
+            },
+          },
+        ).toString();
+        return { out, calls: readFileSync(calls, "utf8").trim().split("\n").filter(Boolean) };
+      };
+      expect(run("true")).toEqual({ out: "false|false|", calls: [] });
+      expect(run("false")).toEqual({
+        out: "true|true|",
+        calls: [
+          "workflow run ci.yml --ref deps/update-2026-12-19 -f pr=7",
+          "workflow run codex-review-check.yml --ref deps/update-2026-12-19",
+          "workflow run zizmor.yml --ref deps/update-2026-12-19",
+        ],
+      });
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("tells the reader which checks actually ran, per credential", () => {
     // The body explains what verified the batch. Under GITHUB_TOKEN that is
     // "CI does not start here on its own, so this job dispatched it"; under a

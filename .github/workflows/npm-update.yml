@@ -2464,47 +2464,58 @@ jobs:
             pr=${pr_url##*/}
           fi
 
-          if GH_TOKEN="$DEFAULT_TOKEN" gh workflow run ci.yml --ref "$branch" -f pr="$pr"; then
-            ci_started=true
-          else
-            ci_started=false
-            echo "Could not start CI on $branch; the PR body says so." \
-              >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-          # The consumer check needs the same treatment for the same reason,
-          # and it is the one that would silently never report: `ci.yml` at
-          # least has this dispatch, while codex-review-check.yml's own
-          # triggers are `push` and `pull_request_target`, both suppressed for
-          # a GITHUB_TOKEN-authored pull request, and it has no schedule to
-          # fall back on the way the codex sweep does. So once the ruleset
-          # requires it, a batch without this dispatch would block forever.
-          # Its `workflow_dispatch` trigger exists for exactly this call.
-          if GH_TOKEN="$DEFAULT_TOKEN" gh workflow run codex-review-check.yml --ref "$branch"; then
-            check_started=true
-          else
-            check_started=false
-            echo "Could not start codex-review-check on $branch; the PR body says so." \
-              >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-          # Whatever else this consumer's ruleset requires. Same rule as the
-          # two above and the same failure if it is missed -- a required
-          # check nothing can dispatch holds the batch open forever -- but
-          # which workflows those are differs per repository, so they are
-          # declared rather than hard-coded. Collected into one list rather
-          # than a flag each, since the body reports them by name.
+          # Only under GITHUB_TOKEN. A PR opened with a collaborator token (a
+          # PAT or the App) starts its own `pull_request` round, so these
+          # dispatches would run every workflow twice -- and `ci.yml` puts a
+          # dispatch carrying `pr` in the PR's own concurrency group, so one
+          # run cancelled the other and left a red `lanes` beside the green
+          # one (gedmap#225, 2026-12-18). Nothing is lost by skipping them:
+          # the body below already credits the PR's own round in that case.
+          ci_started=false
+          check_started=false
           undispatched=''
-          while IFS= read -r wf; do
-            # Blank lines are skipped: an empty input, and the trailing
-            # newline a YAML block scalar leaves, both arrive as one.
-            [ -n "$wf" ] || continue
-            if ! GH_TOKEN="$DEFAULT_TOKEN" gh workflow run "$wf" --ref "$branch"; then
-              undispatched="${undispatched:+$undispatched, }\`$wf\`"
-              echo "Could not start $wf on $branch; the PR body says so." \
+          if [ "$NONDEFAULT_TOKEN" != true ]; then
+            if GH_TOKEN="$DEFAULT_TOKEN" gh workflow run ci.yml --ref "$branch" -f pr="$pr"; then
+              ci_started=true
+            else
+              ci_started=false
+              echo "Could not start CI on $branch; the PR body says so." \
                 >> "$GITHUB_STEP_SUMMARY"
             fi
-          done <<< "${DISPATCH_WORKFLOWS:-}"
+
+            # The consumer check needs the same treatment for the same reason,
+            # and it is the one that would silently never report: `ci.yml` at
+            # least has this dispatch, while codex-review-check.yml's own
+            # triggers are `push` and `pull_request_target`, both suppressed for
+            # a GITHUB_TOKEN-authored pull request, and it has no schedule to
+            # fall back on the way the codex sweep does. So once the ruleset
+            # requires it, a batch without this dispatch would block forever.
+            # Its `workflow_dispatch` trigger exists for exactly this call.
+            if GH_TOKEN="$DEFAULT_TOKEN" gh workflow run codex-review-check.yml --ref "$branch"; then
+              check_started=true
+            else
+              check_started=false
+              echo "Could not start codex-review-check on $branch; the PR body says so." \
+                >> "$GITHUB_STEP_SUMMARY"
+            fi
+
+            # Whatever else this consumer's ruleset requires. Same rule as the
+            # two above and the same failure if it is missed -- a required
+            # check nothing can dispatch holds the batch open forever -- but
+            # which workflows those are differs per repository, so they are
+            # declared rather than hard-coded. Collected into one list rather
+            # than a flag each, since the body reports them by name.
+            while IFS= read -r wf; do
+              # Blank lines are skipped: an empty input, and the trailing
+              # newline a YAML block scalar leaves, both arrive as one.
+              [ -n "$wf" ] || continue
+              if ! GH_TOKEN="$DEFAULT_TOKEN" gh workflow run "$wf" --ref "$branch"; then
+                undispatched="${undispatched:+$undispatched, }\`$wf\`"
+                echo "Could not start $wf on $branch; the PR body says so." \
+                  >> "$GITHUB_STEP_SUMMARY"
+              fi
+            done <<< "${DISPATCH_WORKFLOWS:-}"
+          fi
 
           # The opening claim has to survive a hold-back: "every dependency
           # moved" is simply false for the ones listed below it, and a
@@ -2562,11 +2573,11 @@ jobs:
             echo
             if [ "$NONDEFAULT_TOKEN" = true ]; then
               # Opened as a real collaborator, so the ordinary pull_request
-              # round ran for this PR on its own and the dispatches above
-              # were belt-and-braces. Saying otherwise would credit the
-              # dispatch for checks the PR started itself, and would tell a
-              # reader that a check absent from the PR was never going to
-              # appear — the opposite of true here.
+              # round ran for this PR on its own and nothing was dispatched.
+              # Saying otherwise would credit a dispatch for checks the PR
+              # started itself, and would tell a reader that a check absent
+              # from the PR was never going to appear — the opposite of true
+              # here.
               echo '> These ran in the workflow job, not on this PR. This PR was opened'
               echo '> with a collaborator token rather than `GITHUB_TOKEN`, so the'
               echo '> ordinary `on: pull_request` workflows started for it as they would'
