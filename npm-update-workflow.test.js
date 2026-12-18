@@ -858,6 +858,44 @@ describe("npm-update reusable workflow", () => {
     expect(publish).toMatch(/if ! gh pr edit .*--add-assignee/);
   });
 
+  it("asks for a human only when the batch will not merge on its own", () => {
+    // A clean batch with auto-merge armed lands by itself; assigning it
+    // anyway notified the owner on every batch once the App opened them.
+    const step = doc.jobs.publish.steps.find((s) => s.name === "Open the pull request");
+    const block = step.run.slice(step.run.indexOf("armed=false"));
+    const tmp = mkdtempSync(join(tmpdir(), "npm-update-assign-"));
+    try {
+      const bin = join(tmp, "bin");
+      mkdirSync(bin);
+      const calls = join(tmp, "calls.txt");
+      const run = (passed, mergeExit) => {
+        writeFileSync(
+          join(bin, "gh"),
+          `#!/bin/sh\necho "$*" >> '${calls}'\ncase "$1 $2" in "pr merge") exit ${mergeExit};; esac\n`,
+          { mode: 0o755 },
+        );
+        writeFileSync(calls, "");
+        execFileSync("bash", ["-c", `set -euo pipefail\n${block}`], {
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            PASSED: passed,
+            pr: "7",
+            GITHUB_REPOSITORY_OWNER: "example",
+            GITHUB_STEP_SUMMARY: join(tmp, "summary.md"),
+          },
+        });
+        return readFileSync(calls, "utf8").trim().split("\n").filter(Boolean);
+      };
+      const assign = "pr edit 7 --add-assignee example --add-reviewer example";
+      expect(run("true", 0)).toEqual(["pr merge --auto --rebase 7"]);
+      expect(run("true", 1)).toEqual(["pr merge --auto --rebase 7", assign]);
+      expect(run("false", 0)).toEqual([assign]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("scopes the branch to the run date, not the month", () => {
     expect(publish).toContain("date -u +%Y-%m-%d");
     expect(publish).not.toContain("date -u +%Y-%m)");

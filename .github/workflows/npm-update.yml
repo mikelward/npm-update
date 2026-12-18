@@ -2672,7 +2672,8 @@ jobs:
             echo "PR body update failed for #$pr — placeholder body remains." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-          # Put it in front of a human. Without this the PR only exists in the
+          # Put it in front of a human (below, once auto-merge is decided).
+          # Without this the PR only exists in the
           # repo's PR list, which is precisely where a weekly unattended job
           # goes unnoticed — and an unreviewed dependency PR sitting open is the
           # failure this whole design is trying to avoid.
@@ -2697,11 +2698,6 @@ jobs:
           # is the PR's own author — and the branch is already pushed by this
           # point. An opened-but-unassigned PR is recoverable; a failed step
           # that leaves a pushed branch with no PR is not.
-          reviewer="$GITHUB_REPOSITORY_OWNER"
-          if ! gh pr edit "$pr" --add-assignee "$reviewer" --add-reviewer "$reviewer"; then
-            echo "Could not assign or request review from @$reviewer — the PR is open and needs a look." \
-              >> "$GITHUB_STEP_SUMMARY"
-          fi
 
           # Arm auto-merge, so a clean batch lands with no human in the loop —
           # but only when the producer job's own checks passed. The merge
@@ -2725,9 +2721,27 @@ jobs:
           # waits for anyway: readmo's suite asserts every import-map entry
           # against the lockfile publish DID re-validate. A weekly PR parked
           # for a review the checks already gave is the one nobody sees.
+          armed=false
           if [ "$PASSED" = 'true' ]; then
             if ! gh pr merge --auto --rebase "$pr"; then
               echo "Could not arm auto-merge — the PR is open and waits for a manual merge." \
+                >> "$GITHUB_STEP_SUMMARY"
+            else
+              armed=true
+            fi
+          fi
+
+          # Only when a human has to act: the checks failed, or nothing will
+          # merge it on its own. A clean batch with auto-merge armed lands by
+          # itself, and assigning it anyway sent a notification for every
+          # batch once a collaborator token other than the owner's opened
+          # them (the App, 2026-12-18) -- under the owner's PAT GitHub had
+          # dropped the self-request silently. See the comment above for why
+          # the owner, and why this is non-fatal.
+          if [ "$armed" != true ]; then
+            reviewer="$GITHUB_REPOSITORY_OWNER"
+            if ! gh pr edit "$pr" --add-assignee "$reviewer" --add-reviewer "$reviewer"; then
+              echo "Could not assign or request review from @$reviewer — the PR is open and needs a look." \
                 >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
