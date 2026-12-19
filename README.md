@@ -1,6 +1,6 @@
 # npm-update
 
-Weekly npm dependency batches for mikelward's repos, as a reusable GitHub
+Daily npm dependency batches for mikelward's repos, as a reusable GitHub
 Actions workflow. Extracted from the per-repo copies gedmap, newshacker, and
 readmo used to run; all three now consume it.
 
@@ -17,9 +17,9 @@ name: npm update
 
 on:
   schedule:
-    # 06:17 UTC on Saturdays — an off-the-hour minute, since the top of the
+    # 06:17 UTC daily — an off-the-hour minute, since the top of the
     # hour is the most congested slot on the shared scheduler.
-    - cron: '17 6 * * 6'
+    - cron: '17 6 * * *'
   workflow_dispatch:
 
 permissions: {}
@@ -41,7 +41,7 @@ npm silently ignores `min-release-age` and the batch raises the runner's npm
 to that floor. A missing one stops the run with an error naming it.
 
 The consumer's own `ci.yml` needs a `workflow_dispatch` trigger too — a
-weekly PR opened by `GITHUB_TOKEN` (no PAT or App credential supplied, or one
+batch PR opened by `GITHUB_TOKEN` (no PAT or App credential supplied, or one
 GitHub rejected) does not fire `on: pull_request` workflows, so the reusable
 workflow dispatches `ci.yml` (and
 `codex-review-check.yml`, if the consumer runs mikelward/codex-review)
@@ -59,7 +59,7 @@ on:
         description: Pull request number this run reports for.
 ```
 
-Without it, the dispatch fails and the weekly PR falls back to running only
+Without it, the dispatch fails and the batch PR falls back to running only
 the checks the update job itself ran — not a crash (the dispatch is
 non-fatal and the PR body says so), but CI never starts on the PR either.
 `codex-review-check.yml` needs no such input — it dispatches with no `-f`
