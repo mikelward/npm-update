@@ -160,8 +160,8 @@ on:
           later. Simpler one-time setup than app-id/app-private-key, at the
           cost of tying the weekly PR to a real user account rather than a
           scoped, independently-revocable App installation. Optional; omit
-          to keep using GITHUB_TOKEN. Takes priority over
-          app-id/app-private-key if both are set.
+          to keep using GITHUB_TOKEN. If app-id/app-private-key are also
+          set, the App token is used and this is the fallback.
         required: false
       app-id:
         description: >-
@@ -1853,9 +1853,9 @@ jobs:
       # rather than silently falling back to GITHUB_TOKEN — which would read
       # as "the App is wired up" while the batch quietly went back to opening
       # pull requests that start no workflows. Skipped once `token` is set:
-      # the App path is irrelevant then (the PAT wins the resolution below),
-      # so a leftover half-removed app-id from a PAT migration must not fail
-      # a run it can no longer affect.
+      # the PAT is then what the resolution below falls back to, so a
+      # leftover half-removed app-id from a migration must not fail a run
+      # the PAT can still serve.
       - name: Refuse a half-supplied App credential
         if: env.PAT == '' && (env.APP_ID == '') != (env.APP_PRIVATE_KEY == '')
         run: |
@@ -1865,12 +1865,13 @@ jobs:
       # Optional: a consumer that registered an App gets a short-lived
       # installation token here, so the pull request is authored by a real
       # collaborator and the consumer's own `on: pull_request` workflows run
-      # for it. Skipped when `token` is set — the PAT takes priority, and
-      # minting a credential the resolution below would discard unused is
-      # pointless.
+      # for it. The App takes priority over a PAT: a PAT expires, and a repository
+      # moved to the App can still hold the old one -- tried first, that dead
+      # PAT sent every batch to GITHUB_TOKEN, which may not open pull requests
+      # at all (five Gradle consumers, 2026-12-19).
       - name: Mint a GitHub App installation token
         id: app-token
-        if: env.PAT == '' && env.APP_ID != ''
+        if: env.APP_ID != '' && env.APP_PRIVATE_KEY != ''
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ env.APP_ID }}
@@ -2244,7 +2245,7 @@ jobs:
         id: credential
         if: env.PAT != '' || steps.app-token.outputs.token != ''
         env:
-          GH_TOKEN: ${{ env.PAT || steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || env.PAT }}
         run: |
           set -uo pipefail
           err=$(mktemp)
@@ -2268,7 +2269,7 @@ jobs:
           # see the note at the top of this file.
           # A credential the check above found dead is skipped, so the batch
           # still opens a PR (as GITHUB_TOKEN) instead of failing at the push.
-          GH_TOKEN: ${{ steps.credential.outputs.rejected != 'true' && (env.PAT || steps.app-token.outputs.token) || github.token }}
+          GH_TOKEN: ${{ steps.credential.outputs.rejected != 'true' && (steps.app-token.outputs.token || env.PAT) || github.token }}
           CREDENTIAL_REJECTED: ${{ steps.credential.outputs.rejected == 'true' }}
           CREDENTIAL_ENVIRONMENT: ${{ inputs.environment }}
           # Always GITHUB_TOKEN, never the PAT or App token: the dispatches

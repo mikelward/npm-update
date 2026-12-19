@@ -999,10 +999,11 @@ describe("the credential the pull request is opened with", () => {
     );
   });
 
-  it("mints an App token only when no PAT was supplied, and narrows it", () => {
+  it("mints an App token whenever the full App credential is set, a PAT or not, and narrows it", () => {
     const step = publish.steps.find((s) => s.name === "Mint a GitHub App installation token");
     expect(step === undefined).toBe(false);
-    expect(step.if).toBe("env.PAT == '' && env.APP_ID != ''");
+    // The App outranks a leftover PAT, which may have expired.
+    expect(step.if).toBe("env.APP_ID != '' && env.APP_PRIVATE_KEY != ''");
     expect(step.uses).toMatch(/^actions\/create-github-app-token@/);
     // Explicitly named rather than inheriting the App's whole installation
     // grant, so a later widening of the App cannot widen this token.
@@ -1014,7 +1015,7 @@ describe("the credential the pull request is opened with", () => {
   it("resolves PAT, then App token, then GITHUB_TOKEN for the push and the PR", () => {
     const step = publish.steps.find((s) => s.name === "Open the pull request");
     expect(step.env.GH_TOKEN).toBe(
-      "${{ steps.credential.outputs.rejected != 'true' && (env.PAT || steps.app-token.outputs.token) || github.token }}",
+      "${{ steps.credential.outputs.rejected != 'true' && (steps.app-token.outputs.token || env.PAT) || github.token }}",
     );
   });
 
@@ -1025,7 +1026,7 @@ describe("the credential the pull request is opened with", () => {
     expect(step === undefined).toBe(false);
     expect(step.id).toBe("credential");
     expect(step.if).toBe("env.PAT != '' || steps.app-token.outputs.token != ''");
-    expect(step.env.GH_TOKEN).toBe("${{ env.PAT || steps.app-token.outputs.token }}");
+    expect(step.env.GH_TOKEN).toBe("${{ steps.app-token.outputs.token || env.PAT }}");
     const names = publish.steps.map((s) => s.name);
     expect(names.indexOf("Check the batch credential still works")).toBe(
       names.indexOf("Open the pull request") - 1,

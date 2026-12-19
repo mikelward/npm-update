@@ -121,7 +121,8 @@ needs Actions or workflow scope.
 
 `app-id` + `app-private-key` are the alternative, minting a short-lived
 installation token instead — scoped to an App installation rather than to a
-person, and independently revocable. `token` wins if both are supplied.
+person, and independently revocable. The App wins if both are supplied, so a
+leftover PAT that has since expired can't shadow a working App.
 Supplying one half of the App pair without the other is refused rather than
 falling back, since a silent fallback reads as "the App is wired up" while
 the batch quietly goes on opening pull requests that start no workflows.
