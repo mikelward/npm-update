@@ -61,10 +61,13 @@ const update = workflow.slice(
   workflow.indexOf("  update:"),
   workflow.indexOf("  publish:"),
 );
-const publish = workflow.slice(workflow.indexOf("  publish:"));
+const publish = workflow.slice(
+  workflow.indexOf("  publish:"),
+  workflow.indexOf("  report:"),
+);
 
 const doc = parseWorkflowYaml(workflow);
-const allSteps = [...doc.jobs.update.steps, ...doc.jobs.publish.steps];
+const allSteps = [...doc.jobs.update.steps, ...doc.jobs.publish.steps, ...doc.jobs.report.steps];
 
 // A regex over raw run: text can't tell "npm ci actually executes here"
 // from "the string 'npm ci' appears as quoted comparison data" (the
@@ -3677,5 +3680,94 @@ describe("the cooldown-npm step", () => {
     // A floor every runner's npm meets, so nothing is installed.
     const out = runIn({ name: "x", engines: { npm: ">=1.0.0" } });
     expect(out.trim()).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+});
+
+describe("the failure report", () => {
+  const job = doc.jobs.report;
+  const step = job.steps.find((s) => s.name === "Open or close the failure issue");
+
+  it("runs after both jobs, failed or not, but not for a cancelled run", () => {
+    expect(job.needs).toEqual(["update", "publish"]);
+    expect(job.if).toBe("always() && !cancelled()");
+    expect(job.permissions).toEqual({ issues: "write" });
+  });
+
+  // Runs the step's script against a fake gh that serves `issues` as the
+  // open-issue list and records every call.
+  const report = (env, issues = []) => {
+    const tmp = mkdtempSync(join(tmpdir(), "npm-update-report-"));
+    try {
+      const bin = join(tmp, "bin");
+      mkdirSync(bin);
+      const calls = join(tmp, "calls.txt");
+      writeFileSync(join(tmp, "issues.json"), JSON.stringify(issues));
+      writeFileSync(
+        join(bin, "gh"),
+        `#!/bin/sh
+printf '%s\\n' "$*" >> '${calls}'
+case "$*" in
+  *"issues?state=open"*) cat '${join(tmp, "issues.json")}' ;;
+  *"--jq .number"*) echo 12 ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      writeFileSync(calls, "");
+      execFileSync("bash", ["-c", step.run], {
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          GITHUB_WORKFLOW: "npm update",
+          GITHUB_REPOSITORY_OWNER: "example",
+          GITHUB_REPOSITORY: "example/app",
+          GITHUB_SERVER_URL: "https://github.com",
+          GITHUB_RUN_ID: "99",
+          GITHUB_STEP_SUMMARY: join(tmp, "summary.md"),
+          ...env,
+        },
+      });
+      return readFileSync(calls, "utf8").trim().split("\n").filter(Boolean);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  };
+  const run = "https://github.com/example/app/actions/runs/99";
+  const open = [
+    { number: 5, title: "npm update is failing", pull_request: { url: "x" } },
+    { number: 7, title: "npm update is failing" },
+  ];
+
+  it("opens an issue that mentions the owner and assigns it to them", () => {
+    const calls = report({ UPDATE_RESULT: "failure", PUBLISH_RESULT: "skipped" });
+    const create = calls.find((c) => c.startsWith("api repos/example/app/issues -f title="));
+    expect(create).toContain("title=npm update is failing");
+    expect(create).toContain(`@example the dependency update failed (the update job): ${run}`);
+    expect(calls.at(-1)).toBe("api repos/example/app/issues/12/assignees -f assignees[]=example");
+  });
+
+  it("comments on the open issue, not a pull request, when it fails again", () => {
+    const calls = report({ UPDATE_RESULT: "success", PUBLISH_RESULT: "failure" }, open);
+    expect(calls.some((c) => c.includes("-f title="))).toBe(false);
+    expect(calls).toContain(`api repos/example/app/issues/7/comments -f body=@example it failed again (the publish job): ${run}`);
+    expect(calls.at(-1)).toBe("api repos/example/app/issues/7/assignees -f assignees[]=example");
+  });
+
+  it("counts a timed-out job as a failure", () => {
+    const calls = report({ UPDATE_RESULT: "cancelled", PUBLISH_RESULT: "skipped" });
+    expect(calls.some((c) => c.includes("-f title="))).toBe(true);
+  });
+
+  it("closes the open issue once a run succeeds, with or without a batch", () => {
+    for (const publish of ["success", "skipped"]) {
+      const calls = report({ UPDATE_RESULT: "success", PUBLISH_RESULT: publish }, open);
+      expect(calls).toContain(`api repos/example/app/issues/7/comments -f body=Fixed: ${run} succeeded.`);
+      expect(calls.at(-1)).toBe("api -X PATCH repos/example/app/issues/7 -f state=closed -f state_reason=completed");
+    }
+  });
+
+  it("does nothing on success when no issue is open", () => {
+    const calls = report({ UPDATE_RESULT: "success", PUBLISH_RESULT: "skipped" });
+    expect(calls).toEqual(["api repos/example/app/issues?state=open&per_page=100&page=1"]);
   });
 });
