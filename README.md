@@ -31,6 +31,7 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+      issues: write
 ```
 
 The consumer also needs three files the batch reads: `.nvmrc` (or
@@ -83,6 +84,15 @@ pr: ${{ github.event.pull_request.number || inputs.pr }}
 
 gedmap's own `ci.yml` follows this pattern for its mikelward/lanes gate.
 
+## When a run fails
+
+A run that fails opens an issue titled after the caller's workflow (`npm
+update is failing`), mentions the repository owner and assigns it to them.
+Later failures comment on that issue while it stays open, and the next run
+that succeeds closes it. A cancelled run does neither. This is why the
+caller grants `issues: write`: without it GitHub refuses to start the run at
+all, not only the report.
+
 ## Opening the pull request as a real collaborator
 
 All of the above is a workaround for one fact: a pull request opened by
@@ -102,6 +112,7 @@ covering the checks required today and the ones added later:
       contents: write
       pull-requests: write
       actions: write
+      issues: write
     # `inherit`, not a `secrets:` block naming the token: an environment
     # secret reaches a called workflow no other way. zizmor flags this
     # (secrets-inherit); allow it for this file in .github/zizmor.yml, with
@@ -245,6 +256,7 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+      issues: write
     with:
       regenerate: npm run import-map:sync
       regenerated-files: supabase/functions/import_map.json
@@ -312,6 +324,7 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+      issues: write
     with:
       working-directory: functions
 ```
@@ -337,6 +350,7 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+      issues: write
     with:
       package-manager: pnpm
 ```
