@@ -33,6 +33,13 @@ jobs:
       actions: write
 ```
 
+The consumer also needs three files the batch reads: `.nvmrc` (or
+`.node-version`) naming the Node major to build with; `.npmrc` with a
+`min-release-age` cooldown (for npm; pnpm's is `minimum-release-age`); and,
+for npm, `"engines": { "npm": ">=11.10.0" }` in `package.json`, since older
+npm silently ignores `min-release-age` and the batch raises the runner's npm
+to that floor. A missing one stops the run with an error naming it.
+
 The consumer's own `ci.yml` needs a `workflow_dispatch` trigger too — a
 weekly PR opened by `GITHUB_TOKEN` (no PAT or App credential supplied, or one
 GitHub rejected) does not fire `on: pull_request` workflows, so the reusable

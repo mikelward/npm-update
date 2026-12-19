@@ -383,7 +383,13 @@ jobs:
         # the project under test, and --ignore-scripts is already applied.
         run: |
           set -euo pipefail
-          floor=$(node -p "require('./package.json').engines.npm.replace(/^>=/, '')")
+          floor=$(node -p "(require('./package.json').engines?.npm ?? '').replace(/^>=/, '')")
+          if [ -z "$floor" ]; then
+            # Said plainly: a bare TypeError from node here (tideco,
+            # 2026-12-19) named neither the field nor the fix.
+            echo "::error::package.json has no engines.npm, so this job can't tell which npm honors .npmrc's min-release-age cooldown. Add \"engines\": { \"npm\": \">=11.10.0\" } (and min-release-age in .npmrc) — see README \"Wiring up a consumer\"."
+            exit 1
+          fi
           if [ "$(printf '%s\n%s\n' "$floor" "$(npm -v)" | sort -V | head -n1)" != "$floor" ]; then
             echo "npm $(npm -v) predates $floor, which .npmrc's cooldown needs; installing npm@$floor"
             # --ignore-scripts for the same reason as every other install

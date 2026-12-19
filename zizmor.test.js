@@ -135,7 +135,7 @@ describe("npm-update.yml's own zizmor suppression", () => {
     // somewhere in the file. Verified empirically against the real zizmor
     // binary (v1.29.0): this exact placement suppresses the finding.
     expect(npmUpdateWorkflow).toMatch(
-      /name: Ensure an npm that honors the \.npmrc cooldown\n\s*# zizmor: ignore\[adhoc-packages\][^\n]*\n(?:\s*#[^\n]*\n)*\s*run: \|\n\s*set -euo pipefail\n\s*floor=\$\(node -p "require\('\.\/package\.json'\)\.engines\.npm/,
+      /name: Ensure an npm that honors the \.npmrc cooldown\n\s*# zizmor: ignore\[adhoc-packages\][^\n]*\n(?:\s*#[^\n]*\n)*\s*run: \|\n\s*set -euo pipefail\n\s*floor=\$\(node -p "\(require\('\.\/package\.json'\)\.engines\?\.npm/,
     );
   });
 });

@@ -3648,3 +3648,34 @@ describe("the hold-back pass, run", () => {
     }
   });
 });
+
+describe("the cooldown-npm step", () => {
+  const step = doc.jobs.update.steps.find((s) => s.name === "Ensure an npm that honors the .npmrc cooldown");
+  const runIn = (pkg) => {
+    const dir = mkdtempSync(join(tmpdir(), "npm-update-engines-"));
+    try {
+      writeFileSync(join(dir, "package.json"), JSON.stringify(pkg));
+      return execFileSync("bash", ["-c", step.run], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("stops with an error naming engines.npm when package.json lacks it", () => {
+    let failure;
+    try {
+      runIn({ name: "x" });
+    } catch (e) {
+      failure = e;
+    }
+    expect(failure !== undefined).toBe(true);
+    expect(failure.stdout).toContain("::error::package.json has no engines.npm");
+    expect(failure.stderr.includes("TypeError")).toBe(false);
+  });
+
+  it("reads the floor from engines.npm when it is there", () => {
+    // A floor every runner's npm meets, so nothing is installed.
+    const out = runIn({ name: "x", engines: { npm: ">=1.0.0" } });
+    expect(out.trim()).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+});
