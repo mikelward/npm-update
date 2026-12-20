@@ -85,6 +85,13 @@ pr: ${{ github.event.pull_request.number || inputs.pr }}
 
 gedmap's own `ci.yml` follows this pattern for its mikelward/lanes gate.
 
+## A batch whose checks fail
+
+Its PR is titled `Update dependencies — CHECKS FAILING` and waits for a
+person, but its commit is always plain `Update dependencies`: a rebase merge
+keeps the commit subject, so once someone fixes the batch and merges it, no
+marker reaches `main` or the release notes.
+
 ## When a run fails
 
 A run that fails opens an issue titled after the caller's workflow (`npm

@@ -2346,8 +2346,17 @@ jobs:
           today=$(date -u +%Y-%m-%d)
           branch="deps/update-$today"
 
-          # No date in the title, deliberately. The title becomes the merge
-          # commit's subject, and a consumer that ships commit subjects as
+          # The batch commit's subject is always the bare line, whatever the
+          # verdict; only the PR title carries the "— CHECKS FAILING" marker.
+          # A rebase merge keeps the commit subject, so a batch fixed by hand
+          # after a red first run used to merge with the marker still in its
+          # subject, and a consumer that ships subjects as release notes
+          # published it (snoozemo's Gradle batch, 2026-12-20). The title
+          # warns a reviewer; the subject is what lands on main.
+          subject="Update dependencies"
+
+          # No date in the title or subject, deliberately. The subject
+          # becomes the merged commit's subject, and a consumer that ships commit subjects as
           # release notes puts that subject in front of users — where a run
           # date is the one part that varies and the one part a user cannot
           # act on, so it reads as a build stamp that leaked in. Nothing is
@@ -2426,7 +2435,7 @@ jobs:
               git add -- "$f"
             done <<< "$REGENERATED_FILES"
           fi
-          git commit -q -m "$title"
+          git commit -q -m "$subject"
           git push "$remote" "HEAD:refs/heads/$branch"
 
           # A PR opened by `GITHUB_TOKEN` does not trigger `on: pull_request`

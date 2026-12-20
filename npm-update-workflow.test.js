@@ -108,6 +108,18 @@ describe("npm-update reusable workflow", () => {
     expect(workflow).not.toMatch(/title="deps: /);
   });
 
+  it("keeps the CHECKS FAILING marker out of the commit subject", () => {
+    // A rebase merge keeps the commit subject. A batch fixed by hand after a
+    // red first run used to merge with "— CHECKS FAILING" still in its
+    // subject, and a consumer that ships subjects as release notes published
+    // it (snoozemo's Gradle batch, 2026-12-20). The marker belongs on the PR
+    // title only; the commit is the bare line whatever the verdict.
+    expect(workflow).toContain('subject="Update dependencies"');
+    expect(workflow).toContain('git commit -q -m "$subject"');
+    expect(workflow).not.toContain('git commit -q -m "$title"');
+    expect(workflow).toMatch(/gh pr create --title "\$title"/);
+  });
+
   it("keeps the run date out of the commit subject and PR title", () => {
     // The title becomes the merge commit's subject, and a consumer that
     // ships subjects as release notes puts it in front of users — where a
@@ -125,7 +137,7 @@ describe("npm-update reusable workflow", () => {
     // construction, which is the AGENTS.md "Testing" rule about this
     // suite's false-pass failure mode.
     const openPr = doc.jobs.publish.steps.find((s) => s.name === "Open the pull request");
-    const startMarker = "# No date in the title, deliberately.";
+    const startMarker = "# The batch commit's subject is always the bare line";
     const start = openPr.run.indexOf(startMarker);
     expect(start).toBeGreaterThan(-1);
     // The parser hands back the block scalar already dedented, so the outer
@@ -142,8 +154,17 @@ describe("npm-update reusable workflow", () => {
         env: { ...process.env, PASSED: passed, REGEN_SHA: regenSha },
       });
 
+    const runSubject = (passed, regenSha) =>
+      execFileSync("bash", ["-c", `set -euo pipefail\n${block}\nprintf '%s' "$subject"`], {
+        encoding: "utf8",
+        env: { ...process.env, PASSED: passed, REGEN_SHA: regenSha },
+      });
+
     for (const passed of ["true", "false"]) {
       for (const regenSha of ["", "abc1234"]) {
+        // The commit subject is the bare line whatever the verdict: only the
+        // PR title carries "— CHECKS FAILING" (see the test above).
+        expect(runSubject(passed, regenSha)).toBe("Update dependencies");
         const title = runTitle(passed, regenSha);
         expect(title).toMatch(/^Update dependencies/);
         expect(title).not.toMatch(/\d{4}-\d{2}-\d{2}/);
