@@ -1,6 +1,6 @@
 # npm-update
 
-Daily npm dependency batches for mikelward's repos, as a reusable GitHub
+Scheduled npm dependency batches for mikelward's repos, as a reusable GitHub
 Actions workflow. Extracted from the per-repo copies gedmap, newshacker, and
 readmo used to run; all three now consume it.
 
@@ -17,9 +17,10 @@ name: npm update
 
 on:
   schedule:
-    # 06:17 UTC daily — an off-the-hour minute, since the top of the
-    # hour is the most congested slot on the shared scheduler.
-    - cron: '17 6 * * *'
+    # Wednesdays and Saturdays at 06:17 UTC. Give each repository its
+    # own hour and minute, off the hour: batches that start together get
+    # rate-limited by the package registries.
+    - cron: '17 6 * * 3,6'
   workflow_dispatch:
 
 permissions: {}
