@@ -2344,7 +2344,21 @@ jobs:
           # below — which works, but that fallback is for a re-run of the same
           # batch, not for a distinct scheduled one.
           today=$(date -u +%Y-%m-%d)
-          branch="deps/update-$today"
+          # Every kind of batch gets its own branch names, because
+          # close_superseded below closes earlier PRs by name: gradle-update
+          # owns `deps/update-DATE`, and a repository can run one npm batch
+          # per working-directory (readmo's app and its gateway).
+          batch_dir=$(git rev-parse --show-prefix)
+          batch_dir=${batch_dir%/}
+          BRANCH_PREFIX="deps/npm-update-"
+          if [ -n "$batch_dir" ]; then
+            # The hash separates paths that read the same once punctuation is
+            # replaced, such as services/api and services-api.
+            batch_hash=$(printf %s "$batch_dir" | git hash-object --stdin)
+            BRANCH_PREFIX="$BRANCH_PREFIX${batch_dir//[!A-Za-z0-9]/-}-${batch_hash:0:8}-"
+          fi
+          export BRANCH_PREFIX
+          branch="$BRANCH_PREFIX$today"
 
           # The batch commit's subject is always the bare line, whatever the
           # verdict; only the PR title carries the "— CHECKS FAILING" marker.
@@ -2361,7 +2375,7 @@ jobs:
           # date is the one part that varies and the one part a user cannot
           # act on, so it reads as a build stamp that leaked in. Nothing is
           # lost: the commit carries its own author date, the branch is
-          # still `deps/update-$today`, and the PR records when it opened.
+          # still named for the day, and the PR records when it opened.
           # Don't add it back to tell batches apart.
           if [ "$PASSED" != 'true' ]; then
             title="Update dependencies — CHECKS FAILING"
@@ -2497,10 +2511,10 @@ jobs:
           # nothing about order within a day (this step deletes a closed
           # batch's branch, so a third run can reuse the plain-date name
           # after a fallback). `$1` is the branch, `$2` the PR number. A
-          # name that is neither `deps/update-DATE` nor its same-day
-          # fallback `deps/update-DATE-runN-M` isn't a batch.
+          # name that is neither `$BRANCH_PREFIX` plus the date nor its
+          # same-day fallback, that plus `-runN-M`, isn't one of this batch's.
           batch_key() {
-            local rest=${1#deps/update-} date
+            local rest=${1#"$BRANCH_PREFIX"} date
             date=${rest:0:10}
             rest=${rest:10}
             [[ $date =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 1
@@ -2512,7 +2526,7 @@ jobs:
             local olds old ref others key current
             current=$(batch_key "$BRANCH" "$pr") || { echo "::warning::$BRANCH is not a batch branch name; closing no earlier batches."; return 0; }
             if ! olds=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&base=${DEFAULT_BRANCH}&per_page=100" \
-              --jq '.[] | select(.head.repo.full_name == env.GITHUB_REPOSITORY and (.head.ref | startswith("deps/update-")) and .head.ref != env.BRANCH) | "\(.number) \(.head.ref)"'); then
+              --jq '.[] | select(.head.repo.full_name == env.GITHUB_REPOSITORY and (.head.ref | startswith(env.BRANCH_PREFIX)) and .head.ref != env.BRANCH) | "\(.number) \(.head.ref)"'); then
               echo "::warning::Could not list earlier batch PRs; any still open stay open."
               return 0
             fi
