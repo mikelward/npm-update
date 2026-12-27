@@ -1,5 +1,5 @@
 // close_superseded(): a newer batch PR closes the earlier ones it
-// supersedes. Shared verbatim with mikelward/gradle-update.
+// supersedes. mikelward/gradle-update has a copy that differs in branch names.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from "node:fs";
@@ -11,7 +11,7 @@ const workflow = readFileSync(".github/workflows/npm-update.yml", "utf8");
 
 // Runs the real close_superseded() from the workflow text against a stub
 // `gh` that serves canned PR lists and commit authors and logs every call.
-function runCloseSuperseded({ prs, commits, failClose = false, branch = "deps/update-2026-12-20", pr = "9" }) {
+function runCloseSuperseded({ prs, commits, failClose = false, branch = "deps/npm-update-2026-12-20", prefix = "deps/npm-update-", pr = "9" }) {
   const start = workflow.indexOf("batch_key() {");
   assert.notEqual(start, -1, "batch_key() not found in npm-update.yml");
   const fnStart = workflow.indexOf("close_superseded() {", start);
@@ -40,7 +40,7 @@ esac
     const script = `set -eo pipefail\n${fn}\nexport BRANCH=${branch}\nclose_superseded\necho DONE\n`;
     const out = execFileSync("bash", ["-c", script], {
       encoding: "utf8",
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", DEFAULT_BRANCH: "main", GITHUB_STEP_SUMMARY: summary, pr },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", BRANCH_PREFIX: prefix, DEFAULT_BRANCH: "main", GITHUB_STEP_SUMMARY: summary, pr },
     });
     const read = (f) => { try { return readFileSync(join(dir, f), "utf8"); } catch { return ""; } };
     return { out, calls: read("calls.log"), summary: read("summary.md") };
@@ -50,23 +50,23 @@ esac
 }
 
 test("a new batch closes an earlier bot-only batch PR, says why, and deletes its branch", () => {
-  const { out, calls, summary } = runCloseSuperseded({ prs: ["7 deps/update-2026-12-19"], commits: { 7: 0 } });
+  const { out, calls, summary } = runCloseSuperseded({ prs: ["7 deps/npm-update-2026-12-19"], commits: { 7: 0 } });
   assert.match(out, /DONE/);
   assert.match(calls, /-X POST repos\/o\/r\/issues\/7\/comments -f body=Superseded by #9, a newer batch\./);
   assert.match(calls, /-X PATCH repos\/o\/r\/pulls\/7 -f state=closed/);
-  assert.match(calls, /-X DELETE repos\/o\/r\/git\/refs\/heads\/deps\/update-2026-12-19/);
+  assert.match(calls, /-X DELETE repos\/o\/r\/git\/refs\/heads\/deps\/npm-update-2026-12-19/);
   assert.match(summary, /Closed PR #7, superseded by #9\./);
 });
 
 test("an earlier batch PR carrying a person's commit stays open", () => {
-  const { calls, summary } = runCloseSuperseded({ prs: ["7 deps/update-2026-12-19"], commits: { 7: 1 } });
+  const { calls, summary } = runCloseSuperseded({ prs: ["7 deps/npm-update-2026-12-19"], commits: { 7: 1 } });
   assert.doesNotMatch(calls, /-X PATCH/);
   assert.doesNotMatch(calls, /-X DELETE/);
   assert.match(summary, /PR #7 has commits not from a bot, so it stays open beside #9\./);
 });
 
 test("a close that fails keeps the branch and never stops the run", () => {
-  const { out, calls } = runCloseSuperseded({ prs: ["7 deps/update-2026-12-19"], commits: { 7: 0 }, failClose: true });
+  const { out, calls } = runCloseSuperseded({ prs: ["7 deps/npm-update-2026-12-19"], commits: { 7: 0 }, failClose: true });
   assert.match(out, /Could not close PR #7, which #9 supersedes\./);
   assert.match(out, /DONE/);
   assert.doesNotMatch(calls, /-X DELETE/);
@@ -80,16 +80,16 @@ test("with no earlier batch open, nothing is closed", () => {
 
 test("a rerun of an older run never closes a newer batch", () => {
   // Yesterday's run, rerun today, still names yesterday's branch.
-  const { calls } = runCloseSuperseded({ branch: "deps/update-2026-12-19", prs: ["8 deps/update-2026-12-20"], commits: { 8: 0 } });
+  const { calls } = runCloseSuperseded({ branch: "deps/npm-update-2026-12-19", prs: ["8 deps/npm-update-2026-12-20"], commits: { 8: 0 } });
   assert.doesNotMatch(calls, /pulls\/8\/commits/);
   assert.doesNotMatch(calls, /-X (POST|PATCH|DELETE)/);
 });
 
 test("within a day, a batch closes the lower-numbered PRs and leaves higher ones", () => {
   const { calls } = runCloseSuperseded({
-    branch: "deps/update-2026-12-20-run12-1",
+    branch: "deps/npm-update-2026-12-20-run12-1",
     pr: "20",
-    prs: ["7 deps/update-2026-12-20", "8 deps/update-2026-12-20-run9-2", "25 deps/update-2026-12-20-run30-1"],
+    prs: ["7 deps/npm-update-2026-12-20", "8 deps/npm-update-2026-12-20-run9-2", "25 deps/npm-update-2026-12-20-run30-1"],
     commits: { 7: 0, 8: 0, 25: 0 },
   });
   assert.match(calls, /-X PATCH repos\/o\/r\/pulls\/7 /);
@@ -101,9 +101,9 @@ test("a plain-date branch reused after a fallback still closes that fallback", (
   // The second run of the day used a fallback branch and deleted the
   // plain one; the third reuses the plain name with a newer PR.
   const { calls } = runCloseSuperseded({
-    branch: "deps/update-2026-12-20",
+    branch: "deps/npm-update-2026-12-20",
     pr: "30",
-    prs: ["20 deps/update-2026-12-20-run12-1"],
+    prs: ["20 deps/npm-update-2026-12-20-run12-1"],
     commits: { 20: 0 },
   });
   assert.match(calls, /-X PATCH repos\/o\/r\/pulls\/20 -f state=closed/);
@@ -115,24 +115,57 @@ test("the earlier-batch query reads every page", () => {
 
 test("a person's commit past the first page of commits keeps the PR open", () => {
   const authors = [...Array(150).fill("bot"), "person"];
-  const { calls, summary } = runCloseSuperseded({ prs: ["7 deps/update-2026-12-19"], commits: { 7: authors } });
+  const { calls, summary } = runCloseSuperseded({ prs: ["7 deps/npm-update-2026-12-19"], commits: { 7: authors } });
   assert.match(calls, /api --paginate repos\/[^ ]*\/pulls\/7\/commits/);
   assert.doesNotMatch(calls, /-X (POST|PATCH|DELETE)/);
   assert.match(summary, /PR #7 has commits not from a bot, so it stays open beside #9\./);
 });
 
 test("a PR with more commits than GitHub lists stays open", () => {
-  const { calls, summary } = runCloseSuperseded({ prs: ["7 deps/update-2026-12-19"], commits: { 7: Array(250).fill("bot") } });
+  const { calls, summary } = runCloseSuperseded({ prs: ["7 deps/npm-update-2026-12-19"], commits: { 7: Array(250).fill("bot") } });
   assert.doesNotMatch(calls, /-X (POST|PATCH|DELETE)/);
   assert.match(summary, /PR #7 has more commits than GitHub lists, so it stays open beside #9\./);
 });
 
 test("a branch that isn't a batch name is never closed", () => {
-  const { calls } = runCloseSuperseded({ prs: ["7 deps/update-old-thing", "8 deps/update-2026-12-01-manual"], commits: { 7: 0, 8: 0 } });
+  const { calls } = runCloseSuperseded({ prs: ["7 deps/npm-update-old-thing", "8 deps/npm-update-2026-12-01-manual"], commits: { 7: 0, 8: 0 } });
   assert.doesNotMatch(calls, /-X (POST|PATCH|DELETE)/);
 });
 
 test("the earlier-batch query skips today's branch, other bases and forks", () => {
   assert.match(workflow, /pulls\?state=open&base=\$\{DEFAULT_BRANCH\}/);
-  assert.match(workflow, /\.head\.repo\.full_name == env\.GITHUB_REPOSITORY and \(\.head\.ref \| startswith\("deps\/update-"\)\) and \.head\.ref != env\.BRANCH/);
+  assert.match(workflow, /\.head\.repo\.full_name == env\.GITHUB_REPOSITORY and \(\.head\.ref \| startswith\(env\.BRANCH_PREFIX\)\) and \.head\.ref != env\.BRANCH/);
+});
+
+test("a batch leaves gradle-update's and other directories' batches open", () => {
+  const prs = ["5 deps/update-2026-12-19", "6 deps/npm-update-2026-12-19", "7 deps/npm-update-infra-cf-gateway-0a1b2c3d-2026-12-19"];
+  const commits = { 5: 0, 6: 0, 7: 0 };
+  const root = runCloseSuperseded({ prs, commits }).calls;
+  assert.match(root, /-X PATCH repos\/o\/r\/pulls\/6 /);
+  assert.doesNotMatch(root, /pulls\/[57]/);
+  const prefix = "deps/npm-update-infra-cf-gateway-0a1b2c3d-";
+  const gateway = runCloseSuperseded({ prs, commits, prefix, branch: `${prefix}2026-12-20` }).calls;
+  assert.match(gateway, /-X PATCH repos\/o\/r\/pulls\/7 /);
+  assert.doesNotMatch(gateway, /pulls\/[56]/);
+});
+
+test("the branch prefix names the working directory", () => {
+  const start = workflow.indexOf("batch_dir=$(git rev-parse --show-prefix)");
+  const end = workflow.indexOf('branch="$BRANCH_PREFIX$today"', start);
+  assert.notEqual(start, -1, "batch_dir not found in npm-update.yml");
+  assert.notEqual(end, -1, "branch not found in npm-update.yml");
+  const dir = mkdtempSync(join(tmpdir(), "npm-update-prefix-"));
+  try {
+    execFileSync("git", ["init", "-q", dir]);
+    mkdirSync(join(dir, "infra/cf-gateway"), { recursive: true });
+    const prefix = (cwd) => execFileSync("bash", ["-c", `set -euo pipefail\n${workflow.slice(start, end)}\nprintf %s "$BRANCH_PREFIX"`], { cwd: join(dir, cwd), encoding: "utf8" });
+    assert.equal(prefix("."), "deps/npm-update-");
+    assert.match(prefix("infra/cf-gateway"), /^deps\/npm-update-infra-cf-gateway-[0-9a-f]{8}-$/);
+    // Paths that differ only in punctuation still get their own names.
+    const alike = ["services/api", "services-api", "services_api"];
+    for (const d of alike) mkdirSync(join(dir, d), { recursive: true });
+    assert.equal(new Set(alike.map(prefix)).size, alike.length);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

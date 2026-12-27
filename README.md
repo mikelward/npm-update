@@ -343,7 +343,13 @@ become relative to it too rather than the repository root. A `.nvmrc` is
 expected there (`node-version-file` reads it the same way it always has,
 just now scoped to the working directory), the same as at the repository
 root for an existing consumer. Empty (the default) means the repository
-root — no change for gedmap, newshacker, or readmo, none of which sets this.
+root — no change for gedmap, newshacker, or readmo's app, none of which sets this.
+
+A repository with more than one npm tree has one caller workflow for each, with
+its own `name:`, `concurrency` group and time. Batch branches are named
+`deps/npm-update-<date>` at the root, and
+`deps/npm-update-<directory>-<hash of its path>-<date>` elsewhere, so a new batch
+closes only its own earlier PRs, never another directory's or gradle-update's.
 
 ## pnpm
 
