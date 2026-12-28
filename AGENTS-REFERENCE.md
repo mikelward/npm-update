@@ -83,16 +83,14 @@ the headings in step so a pointer to one resolves in both.
   job's whole secrets context for log masking whether or not a step references
   it — so "the credential lives only in the publish job" was never what the
   platform delivered. An environment secret reaches only the job that declares
-  the environment. So publish declares `inputs.environment` (default
-  `npm-update`), the update job never declares one, the caller passes
-  `secrets: inherit`, and `NPM_UPDATE_PAT` (or the `NPM_UPDATE_APP_*` pair) is
-  set on that environment rather than on the repository —
-  `repo secrets --env npm-update` in mikelward/repo does exactly that. The
-  explicit `secrets:` block is the legacy route and still works. The cost
-  `inherit` carries is that every OTHER repository-level secret of the consumer
-  now reaches the update job too, which is why mikelward/repo's `repo audit`
-  reports repository-level secrets: a consumer running this batch keeps its
-  secrets environment-scoped.
+  the environment. So publish declares `inputs.environment` (default `update`),
+  the update job never declares one, the caller passes `secrets: inherit`, and
+  `UPDATE_APP_ID` and `UPDATE_APP_PRIVATE_KEY` are set on that environment
+  rather than on the repository — `repo setup --credential` in mikelward/repo
+  does exactly that. Nothing is passed by name. The cost `inherit` carries is that every OTHER
+  repository-level secret of the consumer now reaches the update job too, which
+  is why mikelward/repo's `repo audit` reports repository-level secrets: a
+  consumer running this batch keeps its secrets environment-scoped.
 
 ## Holding back only what is blocked
 
@@ -294,5 +292,5 @@ the headings in step so a pointer to one resolves in both.
 - **The dispatches stay on `GITHUB_TOKEN` deliberately.** A dispatch is an
   Actions API write; the minted App token is granted contents and
   pull-requests only. Routing them through the default token keeps them
-  working under every credential and keeps a consumer's PAT down to the two
-  scopes this job uses for authorship.
+  working under either credential and keeps the App down to the two
+  permissions this job uses for authorship.

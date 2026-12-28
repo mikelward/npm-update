@@ -42,16 +42,15 @@ for npm, `"engines": { "npm": ">=11.10.0" }` in `package.json`, since older
 npm silently ignores `min-release-age` and the batch raises the runner's npm
 to that floor. A missing one stops the run with an error naming it.
 
-The consumer's own `ci.yml` needs a `workflow_dispatch` trigger too — a
-batch PR opened by `GITHUB_TOKEN` (no PAT or App credential supplied, or one
-GitHub rejected) does not fire `on: pull_request` workflows, so the reusable
-workflow dispatches `ci.yml` (and
-`codex-review-check.yml`, if the consumer runs mikelward/codex-review)
-against the branch explicitly once it is pushed. That dispatch passes a `pr`
-input (`gh workflow run ci.yml -f pr="$pr"`), naming the pull request the run
-reports for — `gh workflow run` rejects an `-f` for an input the target
-workflow never declared, so `ci.yml`'s `workflow_dispatch` trigger must
-declare one:
+The consumer's own `ci.yml` needs a `workflow_dispatch` trigger too — a batch
+PR opened by `GITHUB_TOKEN` (no App credential supplied, or one GitHub
+rejected) does not fire `on: pull_request` workflows, so the reusable workflow
+dispatches `ci.yml` (and `codex-review-check.yml`, if the consumer runs
+mikelward/codex-review) against the branch explicitly once it is pushed. That
+dispatch passes a `pr` input (`gh workflow run ci.yml -f pr="$pr"`), naming the
+pull request the run reports for — `gh workflow run` rejects an `-f` for an
+input the target workflow never declared, so `ci.yml`'s `workflow_dispatch`
+trigger must declare one:
 
 ```yaml
 on:
@@ -67,9 +66,9 @@ non-fatal and the PR body says so), but CI never starts on the PR either.
 `codex-review-check.yml` needs no such input — it dispatches with no `-f`
 at all.
 
-A PR opened with a PAT or the App starts its own `pull_request` round, so
-nothing is dispatched for it: a second `ci.yml` run in the PR's concurrency
-group cancelled the first and left a red check beside the green one.
+A PR opened as the App starts its own `pull_request` round, so nothing is
+dispatched for it: a second `ci.yml` run in the PR's concurrency group
+cancelled the first and left a red check beside the green one.
 
 Declaring the input isn't the whole job — anywhere `ci.yml` itself resolves
 "which PR is this run for" (naming it in a status check, a docs-lane gate
@@ -128,43 +127,37 @@ covering the checks required today and the ones added later:
     secrets: inherit
 ```
 
-An **environment** secret named `NPM_UPDATE_PAT` on the consumer's
-`npm-update` environment (Settings → Environments → `npm-update` →
-Environment secrets; or `repo secrets --name NPM_UPDATE_PAT --env npm-update
---file token.txt OWNER/REPO...` from mikelward/repo, which creates the
-environment when it is missing), not a repository secret. The publish job
-declares that environment and nothing else does: a repository secret passed
-to a reusable workflow reaches the runner of every job in it, the update job
-included, where lifecycle scripts run with sudo, while an environment secret
-reaches only the job that declares the environment. The `environment` input
-renames it if a consumer needs to. A repository-level `NPM_UPDATE_PAT` left
-over from before is deleted once the environment one is set; the older
-`secrets: token: ${{ secrets.NPM_UPDATE_PAT }}` block still works but
-delivers the token to every job. The token needs `contents: write` and
-`pull-requests: write` and nothing else: the dispatches deliberately stay on
-`GITHUB_TOKEN`, which always has `actions: write` here, so no consumer's PAT
-needs Actions or workflow scope.
+Put two **environment** secrets on the consumer's `update` environment
+(Settings → Environments → `update` → Environment secrets; or
+`repo setup --credential` from mikelward/repo): `UPDATE_APP_ID`, and
+`UPDATE_APP_PRIVATE_KEY`, the App's whole `.pem` file. The publish job mints a
+short-lived token from them, so the App must be installed on the consumer.
+Every language's batch reads the same pair, so a repository with several needs
+one.
 
-`app-id` + `app-private-key` are the alternative, minting a short-lived
-installation token instead — scoped to an App installation rather than to a
-person, and independently revocable. The App wins if both are supplied, so a
-leftover PAT that has since expired can't shadow a working App.
+Not repository secrets: the publish job declares that environment and nothing
+else does. A repository secret reaches the runner of every job in a reusable
+workflow, the update job included, where lifecycle scripts run with sudo, while
+an environment secret reaches only the job that declares the environment. The
+`environment` input renames it if a consumer needs to. The App needs
+`contents: write` and `pull-requests: write` and nothing else: the dispatches
+deliberately stay on `GITHUB_TOKEN`, which always has `actions: write` here.
+
 Supplying one half of the App pair without the other is refused rather than
 falling back, since a silent fallback reads as "the App is wired up" while
 the batch quietly goes on opening pull requests that start no workflows.
 
-A credential GitHub rejects outright (HTTP 401: an expired or revoked PAT)
-is the one case that does fall back, loudly: the publish job checks it before
-pushing, opens the batch as `GITHUB_TOKEN` with the dispatches above, and
-puts a warning naming where to renew it at the top of the PR body. Without
-that, a dead PAT failed every batch at its first push, and the only sign was
-a red scheduled run (five weeks from 2026-11-21). Any other failure to check
-the credential stops the run.
+A credential GitHub rejects outright (HTTP 401: revoked, or its key deleted) is
+the one case that does fall back, loudly: the publish job checks it before
+pushing, opens the batch as `GITHUB_TOKEN` with the dispatches above, and puts
+a warning naming where to renew it at the top of the PR body. Without that, a
+dead credential failed every batch at its first push, and the only sign was a
+red scheduled run (five weeks from 2026-11-21). Any other failure to check the
+credential stops the run.
 
-All three are optional. A consumer that supplies none keeps today's behavior
-exactly: `GITHUB_TOKEN`, plus the dispatches above. The dispatches stay
-either way — harmless once redundant, and the fallback when no credential is
-supplied.
+The pair is optional. A consumer without it runs on `GITHUB_TOKEN`, plus the
+dispatches above. The dispatches stay either way — harmless once redundant, and
+the fallback when no credential is supplied.
 
 The credential reaches only the publish job, which installs nothing and runs
 no dependency code. The update job — the one that executes whatever the batch

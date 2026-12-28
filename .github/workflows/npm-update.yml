@@ -18,17 +18,17 @@ name: npm update
 # declares, best-effort beneath it.
 
 # The push and PR-open steps below authenticate with whichever credential the
-# caller supplied: the `token` secret (a PAT), else an App installation token
-# minted from `app-id`/`app-private-key`, else the ordinary `GITHUB_TOKEN`.
+# caller's environment supplies: an App installation token minted from
+# `UPDATE_APP_ID`/`UPDATE_APP_PRIVATE_KEY`, else the ordinary `GITHUB_TOKEN`.
 # That choice decides more than who the pull request is attributed to. A pull
 # request opened by `GITHUB_TOKEN` starts NO `on: pull_request` workflow, so
 # every check the consumer's ruleset requires has to be dispatched by hand —
-# the two hard-coded dispatches below, plus whatever `dispatch-workflows`
-# names — and a required check nobody thought to name holds the batch open
-# forever on a status nothing produces. Opened with a real collaborator's
-# identity the whole `pull_request` round runs on its own, covering the checks
-# required today and the ones added later. The dispatches stay regardless:
-# harmless once redundant, and the fallback when no credential is supplied.
+# the two hard-coded dispatches below, plus whatever `dispatch-workflows` names
+# — and a required check nobody thought to name holds the batch open forever on
+# a status nothing produces. Opened with a real collaborator's identity the
+# whole `pull_request` round runs on its own, covering the checks required
+# today and the ones added later. The dispatches stay regardless: harmless once
+# redundant, and the fallback when no credential is supplied.
 #
 # The credential lives only in the publish job, which installs nothing and
 # runs no dependency code. The update job — the one that executes whatever the
@@ -112,15 +112,15 @@ on:
         description: >-
           The deployment environment the publish job runs in, and so the
           environment whose secrets it can read. The batch credential —
-          NPM_UPDATE_PAT, or NPM_UPDATE_APP_ID plus NPM_UPDATE_APP_PRIVATE_KEY
-          — belongs there, not among the repository's secrets: a repository
-          secret passed to this workflow reaches the runner of EVERY job in
-          it, the update job included, where dependency lifecycle scripts
-          run with sudo, while an environment secret reaches only the job
-          that declares the environment, and the update job never does.
+          UPDATE_APP_ID plus UPDATE_APP_PRIVATE_KEY, the pair every language's
+          batch shares — belongs there, not among the repository's secrets: a
+          repository secret passed to this workflow reaches the runner of EVERY
+          job in it, the update job included, where dependency lifecycle
+          scripts run with sudo, while an environment secret reaches only the
+          job that declares the environment, and the update job never does.
           Pair it with `secrets: inherit` on the caller; see README.md.
         type: string
-        default: npm-update
+        default: update
       package-manager:
         description: >-
           Which package manager wrote the tree. `npm` (the default) is the
@@ -140,42 +140,6 @@ on:
           batch honors by running pnpm.
         type: string
         default: npm
-    # Passing a secret through this block is the LEGACY route — see the
-    # `environment` input above: a secret handed to the workflow this way
-    # reaches every job's runner, the untrusted update job included. Kept so
-    # a caller written before the environment existed keeps working; the
-    # publish job prefers the environment-scoped, hub-named secret whenever
-    # the caller passes `secrets: inherit`, and falls back to these.
-    secrets:
-      token:
-        description: >-
-          A personal access token to push the branch and open the pull
-          request with instead of GITHUB_TOKEN. A pull request opened by
-          GITHUB_TOKEN starts no `on: pull_request` workflow, so every check
-          the consumer's ruleset requires has to be dispatched by name, and
-          a required check nobody thought to name holds the batch open
-          forever on a status nothing produces. Opened with a real
-          collaborator's token the whole pull_request round runs on its own,
-          covering the required checks that exist today and the ones added
-          later. Simpler one-time setup than app-id/app-private-key, at the
-          cost of tying the weekly PR to a real user account rather than a
-          scoped, independently-revocable App installation. Optional; omit
-          to keep using GITHUB_TOKEN. If app-id/app-private-key are also
-          set, the App token is used and this is the fallback.
-        required: false
-      app-id:
-        description: >-
-          A GitHub App's ID, for minting a short-lived installation token to
-          push and open the pull request with instead of GITHUB_TOKEN — the
-          same effect as `token`, with a credential scoped to an App
-          installation rather than to a person. Optional; omit both this and
-          app-private-key to keep using GITHUB_TOKEN. Providing one without
-          the other is refused: a partial credential mints no token, and
-          failing loudly beats silently falling back to the weaker one.
-        required: false
-      app-private-key:
-        description: The App's private key (the full .pem contents), paired with app-id.
-        required: false
 
 
 # No permissions at the workflow level. The job that runs unreviewed
@@ -1041,9 +1005,10 @@ jobs:
       # The PR this job opens is authored by GITHUB_TOKEN, and GitHub
       # deliberately does NOT trigger `on: pull_request` workflows for those —
       # it is the loop-prevention rule, and it has no per-repo opt-out short of
-      # a PAT. So the consumer's own ci.yml will NOT run on the update PR: the
-      # checks have to happen HERE or they do not happen at all, and a PR with
-      # no red tick would read as verified when nothing had verified it.
+      # another identity. So the consumer's own ci.yml will NOT run on the
+      # update PR: the checks have to happen HERE or they do not happen at all,
+      # and a PR with no red tick would read as verified when nothing had
+      # verified it.
       #
       # The install is its own step, ahead of the regenerate hook, so a
       # derived file is rebuilt BEFORE the checks that read it. readmo is the
@@ -1834,18 +1799,12 @@ jobs:
       pull-requests: write
       # Dispatching `ci.yml` on the pushed branch is a write to the Actions API.
       actions: write
-    # Read once into env rather than named as secrets.token / secrets.app-id
-    # directly in the `if:` conditions below: the secrets context is not
-    # available there for a reusable workflow's own workflow_call secrets, so
-    # an `if:` naming them outright would simply never select the intended
-    # branch.
+    # Read into env because the secrets context is unavailable in the `if:`
+    # conditions below.
     env:
-      # The hub-named secret first — what `secrets: inherit` delivers from
-      # the environment above (or, until it is moved there, from the
-      # repository) — then the legacy explicitly-passed one.
-      PAT: ${{ secrets.NPM_UPDATE_PAT || secrets.token }}
-      APP_ID: ${{ secrets.NPM_UPDATE_APP_ID || secrets.app-id }}
-      APP_PRIVATE_KEY: ${{ secrets.NPM_UPDATE_APP_PRIVATE_KEY || secrets.app-private-key }}
+      # What `secrets: inherit` delivers from the environment above.
+      APP_ID: ${{ secrets.UPDATE_APP_ID }}
+      APP_PRIVATE_KEY: ${{ secrets.UPDATE_APP_PRIVATE_KEY }}
     # Same reasoning as the update job's own defaults block: every relative
     # path this job's run: steps read, write, stage, and commit moves inside
     # working-directory together. `inputs.working-directory` is available
@@ -1855,26 +1814,20 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory || '.' }}
     steps:
-      # A partial App credential mints no token either way, so refuse it
-      # rather than silently falling back to GITHUB_TOKEN — which would read
-      # as "the App is wired up" while the batch quietly went back to opening
-      # pull requests that start no workflows. Skipped once `token` is set:
-      # the PAT is then what the resolution below falls back to, so a
-      # leftover half-removed app-id from a migration must not fail a run
-      # the PAT can still serve.
+      # A partial App credential mints no token either way, so refuse it rather
+      # than silently falling back to GITHUB_TOKEN — which would read as "the
+      # App is wired up" while the batch quietly went back to opening pull
+      # requests that start no workflows.
       - name: Refuse a half-supplied App credential
-        if: env.PAT == '' && (env.APP_ID == '') != (env.APP_PRIVATE_KEY == '')
+        if: (env.APP_ID == '') != (env.APP_PRIVATE_KEY == '')
         run: |
-          echo "::error::app-id and app-private-key must both be set, or both left empty — one without the other mints no token."
+          echo "::error::UPDATE_APP_ID and UPDATE_APP_PRIVATE_KEY must both be set, or both left empty — one without the other mints no token."
           exit 1
 
       # Optional: a consumer that registered an App gets a short-lived
       # installation token here, so the pull request is authored by a real
       # collaborator and the consumer's own `on: pull_request` workflows run
-      # for it. The App takes priority over a PAT: a PAT expires, and a repository
-      # moved to the App can still hold the old one -- tried first, that dead
-      # PAT sent every batch to GITHUB_TOKEN, which may not open pull requests
-      # at all (five Gradle consumers, 2026-12-19).
+      # for it.
       - name: Mint a GitHub App installation token
         id: app-token
         if: env.APP_ID != '' && env.APP_PRIVATE_KEY != ''
@@ -2238,20 +2191,20 @@ jobs:
             exit 1
           fi
 
-      # A stored PAT expires or is revoked and nothing else here notices: from
-      # 2026-11-21 every consumer's batch died at its first push with "Invalid
-      # username or token", one red scheduled run a week that nobody read, and
-      # five weeks of updates (security fixes included) never opened a PR.
-      # So ask GitHub first. A 401 means the credential itself is dead, and
-      # the batch falls back to GITHUB_TOKEN -- whose PR the dispatches below
-      # already cover -- and says so at the top of the body, where the
-      # assignee reads it. Anything else (a network or API failure) stops the
-      # run rather than guessing which credential to use.
+      # A stored credential expires or is revoked and nothing else here
+      # notices: from 2026-11-21 every consumer's batch died at its first push
+      # with "Invalid username or token", one red scheduled run a week that
+      # nobody read, and five weeks of updates (security fixes included) never
+      # opened a PR. So ask GitHub first. A 401 means the credential itself is
+      # dead, and the batch falls back to GITHUB_TOKEN -- whose PR the
+      # dispatches below already cover -- and says so at the top of the body,
+      # where the assignee reads it. Anything else (a network or API failure)
+      # stops the run rather than guessing which credential to use.
       - name: Check the batch credential still works
         id: credential
-        if: env.PAT != '' || steps.app-token.outputs.token != ''
+        if: steps.app-token.outputs.token != ''
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token || env.PAT }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -uo pipefail
           err=$(mktemp)
@@ -2268,22 +2221,20 @@ jobs:
 
       - name: Open the pull request
         env:
-          # The push and the `gh pr` calls below: the PAT if the caller
-          # supplied one, else a minted App token, else GITHUB_TOKEN. The
-          # identity is what decides whether the consumer's own
-          # `on: pull_request` workflows run for this pull request at all —
-          # see the note at the top of this file.
-          # A credential the check above found dead is skipped, so the batch
-          # still opens a PR (as GITHUB_TOKEN) instead of failing at the push.
-          GH_TOKEN: ${{ steps.credential.outputs.rejected != 'true' && (steps.app-token.outputs.token || env.PAT) || github.token }}
+          # The push and the `gh pr` calls below: a minted App token if there
+          # is one, else GITHUB_TOKEN. The identity is what decides whether the
+          # consumer's own `on: pull_request` workflows run for this pull
+          # request at all — see the note at the top of this file. A credential
+          # the check above found dead is skipped, so the batch still opens a
+          # PR (as GITHUB_TOKEN) instead of failing at the push.
+          GH_TOKEN: ${{ steps.credential.outputs.rejected != 'true' && steps.app-token.outputs.token || github.token }}
           CREDENTIAL_REJECTED: ${{ steps.credential.outputs.rejected == 'true' }}
           CREDENTIAL_ENVIRONMENT: ${{ inputs.environment }}
-          # Always GITHUB_TOKEN, never the PAT or App token: the dispatches
-          # below are Actions API writes, and `permission-contents` /
+          # Always GITHUB_TOKEN, never the App token: the dispatches below are
+          # Actions API writes, and `permission-contents` /
           # `permission-pull-requests` are all the minted token is granted.
-          # GITHUB_TOKEN always has actions: write here — it belongs to the
-          # run doing the dispatching — so the dispatch path does not
-          # constrain what scopes a consumer's PAT needs either.
+          # GITHUB_TOKEN always has actions: write here — it belongs to the run
+          # doing the dispatching — so the App needs no Actions permission.
           DEFAULT_TOKEN: ${{ github.token }}
           # Whether this run authored with a real collaborator's identity
           # rather than GITHUB_TOKEN. The body below explains to a reader
@@ -2291,7 +2242,7 @@ jobs:
           # the two cases — telling a reviewer "CI does not start here on
           # its own" when it demonstrably did is a false account of what
           # verified this batch (Codex).
-          NONDEFAULT_TOKEN: ${{ steps.credential.outputs.rejected != 'true' && (env.PAT != '' || steps.app-token.outputs.token != '') }}
+          NONDEFAULT_TOKEN: ${{ steps.credential.outputs.rejected != 'true' && steps.app-token.outputs.token != '' }}
           # From THIS job's own "Derive the check verdict" step, not a
           # `needs.update.outputs.*` value — see AGENTS.md "Trust model".
           # `passed` also drives the auto-merge decision later in this same
@@ -2454,16 +2405,16 @@ jobs:
 
           # A PR opened by `GITHUB_TOKEN` does not trigger `on: pull_request`
           # workflows — GitHub's loop-prevention rule, with no per-repo opt-out
-          # short of a PAT — so nothing would start CI on this branch, and a PR
-          # with no red tick reads as verified when nothing verified it.
-          # `workflow_dispatch` is the documented EXCEPTION to that rule: a
-          # dispatch made with `GITHUB_TOKEN` *does* create a run. So ask for one
-          # explicitly against the branch just pushed. Its check runs land on the
-          # branch head, which becomes this PR's head, so they appear on the PR
-          # like any other. This needs the consumer's `ci.yml` to carry
-          # `workflow_dispatch` ON THE DEFAULT BRANCH — a workflow GitHub cannot
-          # see there is not dispatchable, however the branch under test spells
-          # it.
+          # short of another identity — so nothing would start CI on this
+          # branch, and a PR with no red tick reads as verified when nothing
+          # verified it. `workflow_dispatch` is the documented EXCEPTION to
+          # that rule: a dispatch made with `GITHUB_TOKEN` *does* create a run.
+          # So ask for one explicitly against the branch just pushed. Its check
+          # runs land on the branch head, which becomes this PR's head, so they
+          # appear on the PR like any other. This needs the consumer's `ci.yml`
+          # to carry `workflow_dispatch` ON THE DEFAULT BRANCH — a workflow
+          # GitHub cannot see there is not dispatchable, however the branch
+          # under test spells it.
           #
           # Dispatched HERE, before the body is composed, so the body can state
           # what actually happened. Reporting a failure only into the run summary
@@ -2566,13 +2517,13 @@ jobs:
           export BRANCH="$branch"
           close_superseded
 
-          # Only under GITHUB_TOKEN. A PR opened with a collaborator token (a
-          # PAT or the App) starts its own `pull_request` round, so these
-          # dispatches would run every workflow twice -- and `ci.yml` puts a
-          # dispatch carrying `pr` in the PR's own concurrency group, so one
-          # run cancelled the other and left a red `lanes` beside the green
-          # one (gedmap#225, 2026-12-18). Nothing is lost by skipping them:
-          # the body below already credits the PR's own round in that case.
+          # Only under GITHUB_TOKEN. A PR opened as the App starts its own
+          # `pull_request` round, so these dispatches would run every workflow
+          # twice -- and `ci.yml` puts a dispatch carrying `pr` in the PR's own
+          # concurrency group, so one run cancelled the other and left a red
+          # `lanes` beside the green one (gedmap#225, 2026-12-18). Nothing is
+          # lost by skipping them: the body below already credits the PR's own
+          # round in that case.
           ci_started=false
           check_started=false
           undispatched=''

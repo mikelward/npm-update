@@ -665,14 +665,13 @@ describe("npm-update reusable workflow", () => {
   });
 
   it("only the publish job declares the environment the batch credential lives in", () => {
-    // A secret passed through workflow_call reaches the runner of every
-    // job in the called workflow, the update job included — where
-    // lifecycle scripts run with sudo. An environment secret reaches only
-    // the job that declares the environment, so publish declares it, from
-    // the input, and update never does; the env block above prefers the
-    // hub-named secret the environment delivers under `secrets: inherit`.
+    // A secret passed through workflow_call reaches the runner of every job in
+    // the called workflow, the update job included — where lifecycle scripts
+    // run with sudo. An environment secret reaches only the job that declares
+    // the environment, so publish declares it, from the input, and update
+    // never does.
     const text = readFileSync(".github/workflows/npm-update.yml", "utf8");
-    expect(text).toMatch(/^      environment:\n        description: >-[^]*?\n        type: string\n        default: npm-update\n/m);
+    expect(text).toMatch(/^      environment:\n        description: >-[^]*?\n        type: string\n        default: update\n/m);
     const environments = [...text.matchAll(/^    environment: (.*)$/gm)].map((m) => m[1]);
     expect(environments).toEqual(["${{ inputs.environment }}"]);
     expect(update).not.toMatch(/^\s*environment:/m);
@@ -987,28 +986,19 @@ describe("the credential the pull request is opened with", () => {
   // a time, and that a real collaborator's token closes wholesale.
   const publish = doc.jobs.publish;
 
-  it("declares all three credentials optional, so an unwired consumer is unaffected", () => {
-    const secrets = doc.on.workflow_call.secrets;
-    expect(Object.keys(secrets).sort()).toEqual([
-      "app-id",
-      "app-private-key",
-      "token",
-    ]);
-    for (const name of Object.keys(secrets)) {
-      expect(secrets[name].required).toBe(false);
-    }
+  it("takes no secret by name, so the update job's runner never holds one", () => {
+    // A secret passed by name reaches every job's runner; the publish job
+    // reads its credential from the environment instead.
+    expect("secrets" in doc.on.workflow_call).toBe(false);
   });
 
   it("reads them into job env, since `if:` cannot see the secrets context", () => {
-    // For a reusable workflow's OWN workflow_call secrets the secrets
-    // context is unavailable in an `if:`, so a condition naming
-    // secrets.token directly would never select the branch it looks like it
-    // selects — it would read as working and silently always take the
-    // fallback.
+    // The secrets context is unavailable in an `if:`, so a condition naming a
+    // secret directly would never select the branch it looks like it selects —
+    // it would read as working and silently always take the fallback.
     expect(publish.env).toEqual({
-      PAT: "${{ secrets.NPM_UPDATE_PAT || secrets.token }}",
-      APP_ID: "${{ secrets.NPM_UPDATE_APP_ID || secrets.app-id }}",
-      APP_PRIVATE_KEY: "${{ secrets.NPM_UPDATE_APP_PRIVATE_KEY || secrets.app-private-key }}",
+      APP_ID: "${{ secrets.UPDATE_APP_ID }}",
+      APP_PRIVATE_KEY: "${{ secrets.UPDATE_APP_PRIVATE_KEY }}",
     });
   });
 
@@ -1019,14 +1009,13 @@ describe("the credential the pull request is opened with", () => {
     const step = publish.steps.find((s) => s.name === "Refuse a half-supplied App credential");
     expect(step === undefined).toBe(false);
     expect(step.if).toBe(
-      "env.PAT == '' && (env.APP_ID == '') != (env.APP_PRIVATE_KEY == '')",
+      "(env.APP_ID == '') != (env.APP_PRIVATE_KEY == '')",
     );
   });
 
-  it("mints an App token whenever the full App credential is set, a PAT or not, and narrows it", () => {
+  it("mints an App token whenever the full App credential is set, and narrows it", () => {
     const step = publish.steps.find((s) => s.name === "Mint a GitHub App installation token");
     expect(step === undefined).toBe(false);
-    // The App outranks a leftover PAT, which may have expired.
     expect(step.if).toBe("env.APP_ID != '' && env.APP_PRIVATE_KEY != ''");
     expect(step.uses).toMatch(/^actions\/create-github-app-token@/);
     // Explicitly named rather than inheriting the App's whole installation
@@ -1036,10 +1025,10 @@ describe("the credential the pull request is opened with", () => {
     expect("permission-actions" in step.with).toBe(false);
   });
 
-  it("resolves PAT, then App token, then GITHUB_TOKEN for the push and the PR", () => {
+  it("resolves the App token, then GITHUB_TOKEN for the push and the PR", () => {
     const step = publish.steps.find((s) => s.name === "Open the pull request");
     expect(step.env.GH_TOKEN).toBe(
-      "${{ steps.credential.outputs.rejected != 'true' && (steps.app-token.outputs.token || env.PAT) || github.token }}",
+      "${{ steps.credential.outputs.rejected != 'true' && steps.app-token.outputs.token || github.token }}",
     );
   });
 
@@ -1049,8 +1038,8 @@ describe("the credential the pull request is opened with", () => {
     const step = publish.steps.find((s) => s.name === "Check the batch credential still works");
     expect(step === undefined).toBe(false);
     expect(step.id).toBe("credential");
-    expect(step.if).toBe("env.PAT != '' || steps.app-token.outputs.token != ''");
-    expect(step.env.GH_TOKEN).toBe("${{ steps.app-token.outputs.token || env.PAT }}");
+    expect(step.if).toBe("steps.app-token.outputs.token != ''");
+    expect(step.env.GH_TOKEN).toBe("${{ steps.app-token.outputs.token }}");
     const names = publish.steps.map((s) => s.name);
     expect(names.indexOf("Check the batch credential still works")).toBe(
       names.indexOf("Open the pull request") - 1,
@@ -1113,20 +1102,19 @@ describe("the credential the pull request is opened with", () => {
       execFileSync("bash", ["-c", `set -euo pipefail\n{\n${block}\n}`], {
         env: { ...process.env, CREDENTIAL_REJECTED: rejected, CREDENTIAL_ENVIRONMENT: environment },
       }).toString();
-    expect(render("true", "npm-update")).toContain(
-      "Renew it in\n> this repository's `npm-update` environment",
+    expect(render("true", "update")).toContain(
+      "Renew it in\n> this repository's `update` environment",
     );
     expect(render("true", "")).toContain("this repository's secrets");
-    expect(render("false", "npm-update")).toBe("");
+    expect(render("false", "update")).toBe("");
   });
 
-  it("keeps the dispatches on GITHUB_TOKEN, so no consumer PAT needs Actions scope", () => {
-    // The minted App token is granted contents and pull-requests only, and
-    // a dispatch is an Actions API write. GITHUB_TOKEN always has it here —
-    // it belongs to the run doing the dispatching — so routing the
-    // dispatches through it keeps them working under every credential and
-    // keeps the scope a consumer's PAT needs down to the two this job
-    // actually uses for authorship.
+  it("keeps the dispatches on GITHUB_TOKEN, so the App needs no Actions permission", () => {
+    // The minted App token is granted contents and pull-requests only, and a
+    // dispatch is an Actions API write. GITHUB_TOKEN always has it here — it
+    // belongs to the run doing the dispatching — so routing the dispatches
+    // through it keeps them working under either credential and keeps the
+    // App's permissions down to the two this job uses for authorship.
     const step = publish.steps.find((s) => s.name === "Open the pull request");
     expect(step.env.DEFAULT_TOKEN).toBe("${{ github.token }}");
     const dispatches = [...step.run.matchAll(/^ *(?:if !? ?)?(\S*) ?gh workflow run/gm)];
@@ -1199,7 +1187,7 @@ describe("the credential the pull request is opened with", () => {
     // there.
     const step = publish.steps.find((s) => s.name === "Open the pull request");
     expect(step.env.NONDEFAULT_TOKEN).toBe(
-      "${{ steps.credential.outputs.rejected != 'true' && (env.PAT != '' || steps.app-token.outputs.token != '') }}",
+      "${{ steps.credential.outputs.rejected != 'true' && steps.app-token.outputs.token != '' }}",
     );
     expect(step.run).toContain('if [ "$NONDEFAULT_TOKEN" = true ]; then');
     expect(step.run).toContain("opened'");
@@ -1219,11 +1207,8 @@ describe("the credential the pull request is opened with", () => {
     // a read-only GITHUB_TOKEN. A secret referenced anywhere in that job
     // would hand an unreviewed package the token that can push to main.
     const update = JSON.stringify(doc.jobs.update);
-    expect(update).not.toContain("secrets.token");
-    expect(update).not.toContain("secrets.app-id");
-    expect(update).not.toContain("secrets.app-private-key");
+    expect(update).not.toContain("secrets.");
     expect(update).not.toContain("app-token");
-    expect("PAT" in (doc.jobs.update.env ?? {})).toBe(false);
   });
 });
 
