@@ -126,7 +126,7 @@ describe("npm-update reusable workflow", () => {
     // run date is the one part that varies week to week and the one part a
     // user cannot act on. Asserted as an absence, so re-adding it to tell
     // weekly batches apart fails here: the commit's own author date, the
-    // `deps/update-<date>` branch and the PR all still record when a batch
+    // `deps/npm-update-<date>` branch and the PR all still record when a batch
     // ran.
     //
     // Run the real block rather than matching its source: the first version
@@ -1168,7 +1168,7 @@ describe("the credential the pull request is opened with", () => {
               DEFAULT_TOKEN: "x",
               DISPATCH_WORKFLOWS: "zizmor.yml\n",
               GITHUB_STEP_SUMMARY: join(tmp, "summary.md"),
-              branch: "deps/update-2026-12-19",
+              branch: "deps/npm-update-2026-12-19",
               pr: "7",
             },
           },
@@ -1179,9 +1179,9 @@ describe("the credential the pull request is opened with", () => {
       expect(run("false")).toEqual({
         out: "true|true|",
         calls: [
-          "workflow run ci.yml --ref deps/update-2026-12-19 -f pr=7",
-          "workflow run codex-review-check.yml --ref deps/update-2026-12-19",
-          "workflow run zizmor.yml --ref deps/update-2026-12-19",
+          "workflow run ci.yml --ref deps/npm-update-2026-12-19 -f pr=7",
+          "workflow run codex-review-check.yml --ref deps/npm-update-2026-12-19",
+          "workflow run zizmor.yml --ref deps/npm-update-2026-12-19",
         ],
       });
     } finally {
