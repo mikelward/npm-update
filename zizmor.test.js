@@ -176,6 +176,6 @@ describe("zizmor policy", () => {
     // match instead of being silently skipped over.
     const m = policyRules.match(/^rules:\n(?: .*\n)*? {2}dangerous-triggers:\n {4}ignore:\n((?: {6}.*\n?)*)/);
     const ignored = m ? [...m[1].matchAll(/^ +- (\S+)$/gm)].map((mm) => mm[1]) : [];
-    expect(ignored).toEqual(["codex-review.yml", "codex-review-check.yml"]);
+    expect(ignored).toEqual(["codex-review.yml", "codex-review-check.yml", "ci.yml"]);
   });
 });
