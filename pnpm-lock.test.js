@@ -748,6 +748,62 @@ describe('the checker on a pnpm tree', () => {
     expect(thrown(() => packageManagerOf({ pnpmLock: true, npmLock: true }))).toContain('Both')
   })
 
+  // pnpm records a range for peer edges alone, so `accept-required-majors`
+  // would take those steps and hold back every other. It is npm's only.
+  it('holds back a peer crossing whatever ACCEPT_REQUIRED_MAJORS says', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'npm-update-pnpm-peer-'))
+    try {
+      const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args])
+      const lock = (a, foo, range) => `lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      a:
+        specifier: ^1.0.0
+        version: ${a}(foo@${foo})
+
+packages:
+
+  a@${a}:
+    resolution: {integrity: sha512-a}
+    peerDependencies:
+      foo: ${range}
+
+  foo@${foo}:
+    resolution: {integrity: sha512-foo}
+
+snapshots:
+
+  a@${a}(foo@${foo}):
+    dependencies:
+      foo: ${foo}
+
+  foo@${foo}: {}
+`
+      writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'app', dependencies: { a: '^1.0.0' } }))
+      writeFileSync(join(repo, 'pnpm-lock.yaml'), lock('1.0.0', '1.0.0', '^1.0.0'))
+      git('init', '-q')
+      git('add', '-A')
+      git('-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'base')
+      writeFileSync(join(repo, 'pnpm-lock.yaml'), lock('1.1.0', '2.0.0', '^2.0.0'))
+      const checker = fileURLToPath(new URL('./check-npm-update.mjs', import.meta.url))
+      const refusal = (value) => {
+        try {
+          execFileSync('node', [checker], { cwd: repo, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ACCEPT_REQUIRED_MAJORS: value } })
+          return ''
+        } catch (e) {
+          return e.stderr
+        }
+      }
+      expect(refusal('false')).toContain('now resolves foo to a different major')
+      expect(refusal('true')).toBe(refusal('false'))
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
   // The CLI end to end: a repository whose HEAD holds a pnpm tree, with a
   // batch on disk, validated by the same command the workflow runs.
   it('validates and summarizes a pnpm batch from git, and refuses an npm-only mode', () => {

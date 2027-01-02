@@ -664,6 +664,16 @@ describe("npm-update reusable workflow", () => {
     );
   });
 
+  it("hands accept-required-majors to every checker call, off by default", () => {
+    // Workflow-wide rather than per step: a hold-back pass and a publish
+    // re-validation judging by different rules would build a batch only to
+    // refuse it, and a checker call added later must not miss it.
+    const text = readFileSync(".github/workflows/npm-update.yml", "utf8");
+    expect(text).toMatch(/^      accept-required-majors:\n        description: >-[^]*?\n        type: boolean\n        default: false\n/m);
+    expect(text).toMatch(/^env:\n  ACCEPT_REQUIRED_MAJORS: \$\{\{ inputs\.accept-required-majors \}\}\n/m);
+    expect(text.match(/ACCEPT_REQUIRED_MAJORS:/g)).toHaveLength(1);
+  });
+
   it("only the publish job declares the environment the batch credential lives in", () => {
     // A secret passed through workflow_call reaches the runner of every job in
     // the called workflow, the update job included — where lifecycle scripts

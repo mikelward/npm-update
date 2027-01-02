@@ -15,7 +15,8 @@ name: npm update
 # package.json diff, and check-npm-update.mjs catches the ordinary shapes of
 # that but is explicitly not exact — see its own comments for what it does
 # and does not cover. Read "no majors" as guaranteed for what package.json
-# declares, best-effort beneath it.
+# declares, best-effort beneath it. `accept-required-majors` relaxes it
+# beneath package.json on purpose, and only there.
 
 # The push and PR-open steps below authenticate with whichever credential the
 # caller's environment supplies: an App installation token minted from
@@ -140,6 +141,19 @@ on:
           batch honors by running pnpm.
         type: string
         default: npm
+      accept-required-majors:
+        description: >-
+          Take a breaking step in an INDIRECT dependency when the package
+          that depends on it has a new release whose own range requires it,
+          instead of holding that package back. The PR body lists each one.
+          A step nobody asked for (an unchanged `*` or `>=x` range drifting
+          to a new major) is still held back, and a direct dependency still
+          never crosses a major. Which versions can be resolved does not
+          change, so the release-age cooldown applies as before. npm only in
+          effect: pnpm-lock.yaml records few of the ranges this reads, so a
+          pnpm batch holds the same packages back either way.
+        type: boolean
+        default: false
 
 
 # No permissions at the workflow level. The job that runs unreviewed
@@ -149,6 +163,13 @@ on:
 # issues: write) — a reusable workflow's own job-level permissions are honored but
 # capped by what the caller allows, never widened past it.
 permissions: {}
+
+# Workflow-wide, so the hold-back pass, the publish job's own re-validation
+# and the PR body all judge by one rule. It is a policy switch, not a
+# boundary: dependency code in the update job can only misread it there, and
+# publish reads the input afresh on its own runner.
+env:
+  ACCEPT_REQUIRED_MAJORS: ${{ inputs.accept-required-majors }}
 
 concurrency:
   group: npm-update-${{ github.repository }}
@@ -2600,8 +2621,8 @@ jobs:
               echo
             fi
             echo "$resolve — $scope moved to the newest version its"
-            echo 'existing range in `package.json` allows. **No majors**: those need a'
-            echo 'deliberate migration and this job cannot produce one.'
+            echo 'existing range in `package.json` allows. **No majors of anything it declares**:'
+            echo 'those need a deliberate migration and this job cannot produce one.'
             echo
             # Named up front, next to the claim it qualifies, rather than
             # after the diffstat where a reader who stopped at the checks

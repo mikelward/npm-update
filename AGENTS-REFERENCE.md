@@ -99,6 +99,16 @@ the headings in step so a pointer to one resolves in both.
   resolving `@oxc-project/types` across 0.144 → 0.146 failed the diff, so no
   PR opened anywhere and every other package that moved cleanly waited behind
   it, with nothing but a failed scheduled run to say so.
+- **A consumer can accept the steps a dependent's own release requires**
+  (`accept-required-majors`, maintainer's call, 2027-01-02). Holding every
+  indirect crossing back meant a manual catch-up PR in each consumer, and a
+  red run for gedmap when a Radix 0.0.x helper was all there was to take.
+  Replaying the catch-ups of 2027-01-01, all 14 crossings in each of gedmap,
+  newshacker and readmo were required by the dependent's new release. Keyed
+  on that rather than on exact pins or 0.0.x, which cover 6 of gedmap's and
+  none of the others'. A range that admits both versions is npm drifting, not
+  an author choosing, so it stays held back. Opt-in so one consumer can pilot
+  it: they all track `@main`.
 - **The rebuild is incremental, not attributive.** The hold-back step goes
   back to HEAD and re-resolves one package at a time, validating after each
   and reverting the ones that fail. That makes the result correct by

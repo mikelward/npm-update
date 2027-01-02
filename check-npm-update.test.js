@@ -913,6 +913,109 @@ describe('lockfileFailures', () => {
     expect(lockfileFailures(zeroXTree('0.0.1'), zeroXTree('0.0.2'))).not.toEqual([])
   })
 
+  // `accept-required-majors`: a crossing is taken when the dependent's own new
+  // release requires it, and only then.
+  describe('with acceptRequired', () => {
+    const tree = ({ a = '1.0.0', range, foo, extra = {} }) => ({
+      ...root({ a: '^1.0.0' }),
+      'node_modules/a': pkg(a, { foo: range }),
+      'node_modules/foo': pkg(foo),
+      ...extra,
+    })
+    const check = (before, after) => {
+      const accepted = []
+      const failures = lockfileFailures(before, after, { acceptRequired: true, accepted })
+      return { failures, accepted: accepted.map(({ dep, from, to }) => `${dep} ${from} ${to}`) }
+    }
+
+    for (const [shape, was, now] of [
+      ['a major', ['^1.0.0', '1.4.0'], ['^2.0.0', '2.1.0']],
+      ['a 0.x minor', ['^0.5.0', '0.5.0'], ['^0.6.0', '0.6.0']],
+      ['a 0.0.x step behind an exact pin', ['0.0.7', '0.0.7'], ['0.0.8', '0.0.8']],
+    ]) {
+      const before = tree({ range: was[0], foo: was[1] })
+      const after = tree({ a: '1.1.0', range: now[0], foo: now[1] })
+      it(`takes ${shape} the dependent's new release requires`, () => {
+        expect(check(before, after)).toEqual({ failures: [], accepted: [`foo ${was[1]} ${now[1]}`] })
+      })
+      it(`still refuses ${shape} without the option`, () => {
+        expect(lockfileFailures(before, after)).not.toEqual([])
+      })
+    }
+
+    it('refuses a drift the new release would have been happy without', () => {
+      for (const range of ['*', '>=1.0.0', '^1.0.0 || ^2.0.0']) {
+        const { failures, accepted } = check(
+          tree({ range, foo: '1.0.0' }),
+          tree({ a: '1.1.0', range, foo: '2.0.0' }),
+        )
+        expect(failures.join('\n')).toContain('foo')
+        expect(accepted).toEqual([])
+      }
+    })
+
+    it('refuses a range that changed under a dependent that did not move', () => {
+      const { failures } = check(tree({ range: '^1.0.0', foo: '1.0.0' }), tree({ range: '^2.0.0', foo: '2.0.0' }))
+      expect(failures.join('\n')).toContain('now resolves foo')
+    })
+
+    it('refuses a range it cannot read', () => {
+      const { failures } = check(
+        tree({ range: '^1.0.0', foo: '1.0.0' }),
+        tree({ a: '1.1.0', range: 'npm:foo@^2.0.0', foo: '2.0.0' }),
+      )
+      expect(failures.join('\n')).toContain('now resolves foo')
+    })
+
+    it('refuses a crossing of the root manifest\'s own', () => {
+      const { failures } = check(
+        { ...root({ foo: '^1.0.0' }), 'node_modules/foo': pkg('1.0.0') },
+        { ...root({ foo: '^2.0.0' }), 'node_modules/foo': pkg('2.0.0') },
+      )
+      expect(failures.join('\n')).toContain('now resolves foo')
+    })
+
+    it('judges the steps beneath an accepted one on their own', () => {
+      const below = (foo, range, bar) => ({
+        'node_modules/foo': pkg(foo, { bar: range }),
+        'node_modules/bar': pkg(bar),
+      })
+      const before = tree({ range: '^1.0.0', foo: '1.0.0', extra: below('1.0.0', '>=1.0.0', '1.0.0') })
+      const moved = { a: '1.1.0', range: '^2.0.0', foo: '2.0.0' }
+      const drift = check(before, tree({ ...moved, extra: below('2.0.0', '>=1.0.0', '2.0.0') }))
+      expect(drift.accepted).toEqual(['foo 1.0.0 2.0.0'])
+      expect(drift.failures.join('\n')).toContain('now resolves bar')
+      const required = check(before, tree({ ...moved, extra: below('2.0.0', '^2.0.0', '2.0.0') }))
+      expect(required).toEqual({ failures: [], accepted: ['foo 1.0.0 2.0.0', 'bar 1.0.0 2.0.0'] })
+    })
+
+    it('refuses when another dependent drifts onto the same copy', () => {
+      const b = (foo) => ({ '': { dependencies: { a: '^1.0.0', b: '^1.0.0' } }, 'node_modules/b': pkg('1.0.0', { foo }) })
+      const { failures } = check(
+        { ...tree({ range: '^1.0.0', foo: '1.0.0' }), ...b('*') },
+        { ...tree({ a: '1.1.0', range: '^2.0.0', foo: '2.0.0' }), ...b('*') },
+      )
+      expect(failures).toHaveLength(1)
+      expect(failures[0]).toContain('b@1.0.0')
+    })
+
+    it('names each accepted step in the PR body, and says nothing when off', () => {
+      const manifest = { dependencies: { a: '^1.0.0' } }
+      const inputs = {
+        manifestBefore: manifest,
+        manifestAfter: manifest,
+        lockBefore: { packages: tree({ range: '^1.0.0', foo: '1.4.0' }) },
+        lockAfter: { packages: tree({ a: '1.1.0', range: '^2.0.0', foo: '2.1.0' }) },
+      }
+      expect(updateSummary({ ...inputs, acceptRequired: true })).toContain(
+        '- `foo` 1.4.0 → 2.1.0, required by `a` 1.0.0 → 1.1.0 (`^2.0.0`)',
+      )
+      expect(updateSummary(inputs)).not.toContain('Breaking steps')
+      expect(allFailures({ ...inputs, acceptRequired: true })).toEqual([])
+      expect(allFailures(inputs)).not.toEqual([])
+    })
+  })
+
   // Two unparseable versions used to compare as null === null — a pass, on
   // exactly the input the walk understands least. Refusing is the direction
   // the rest of the file already leans; an UNCHANGED odd version is fine,
@@ -3245,6 +3348,53 @@ describe('unresolved', () => {
 
   it('leaves a lockfile without a packages map as it is', () => {
     expect(unresolved({ lockfileVersion: 1 }, ['node_modules/a'])).toEqual({ lockfileVersion: 1 })
+  })
+})
+
+describe('the CLI with ACCEPT_REQUIRED_MAJORS', () => {
+  const CLI = fileURLToPath(new URL('./check-npm-update.mjs', import.meta.url))
+  const manifest = { name: 'app', version: '1.0.0', dependencies: { a: '^1.0.0' } }
+  const lock = (a, range, foo) => JSON.stringify({
+    lockfileVersion: 3,
+    packages: {
+      '': manifest,
+      'node_modules/a': { version: a, dependencies: { foo: range } },
+      'node_modules/foo': { version: foo },
+    },
+  })
+
+  it('validates and summarizes by the same rule, and only for exactly "true"', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'accept-required-'))
+    try {
+      const git = (...args) => execFileSync('git', [
+        '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+        '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args,
+      ])
+      writeFileSync(join(repo, 'package.json'), JSON.stringify(manifest))
+      writeFileSync(join(repo, 'package-lock.json'), lock('1.0.0', '^1.0.0', '1.0.0'))
+      git('init', '-q')
+      git('add', '-A')
+      git('commit', '-q', '-m', 'base')
+      writeFileSync(join(repo, 'package-lock.json'), lock('1.1.0', '^2.0.0', '2.0.0'))
+      const run = (value, ...args) => execFileSync(process.execPath, [CLI, ...args], {
+        cwd: repo, encoding: 'utf8', stdio: 'pipe', env: { ...process.env, ACCEPT_REQUIRED_MAJORS: value },
+      })
+      expect(run('true')).toContain('Dependency diff validated')
+      expect(run('true', 'summary')).toContain('`foo` 1.0.0 → 2.0.0, required by `a`')
+      // What an unset boolean input renders as, and a stray value.
+      for (const off of ['false', '', '1']) {
+        let refused = ''
+        try {
+          run(off)
+        } catch (err) {
+          refused = err.stderr
+        }
+        expect(refused).toContain('now resolves foo')
+        expect(run(off, 'summary')).not.toContain('Breaking steps')
+      }
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
   })
 })
 

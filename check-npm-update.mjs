@@ -676,6 +676,28 @@ const label = (instance) =>
     : `${instance.name}@${instance.version} (${instance.path})`;
 
 /**
+ * Did the dependent ask for this crossing, by releasing a version that
+ * requires it?
+ *
+ * Its authors chose the new copy when they wrote a range that excludes the
+ * old one, and that is the evidence an ordinary caret update relies on too.
+ * A range that admits both (`*`, `>=x`) carries none: npm drifted there, and
+ * nobody chose it. Every part has to be certain, so a range or version
+ * outside `satisfiesRange`'s grammar is not a yes.
+ *
+ * The dependent being a breaking step itself needs no separate condition:
+ * the walk reached it through an edge of its own, which was judged the same
+ * way (or, from the root or a workspace, by the manifest rules). Those
+ * repository manifests are never a dependent here — nobody released them.
+ */
+function isRequiredCrossing({ before, after }, dep, was, now) {
+  if (!RESOLVED_COPY.test(before.path) || !RESOLVED_COPY.test(after.path)) return false;
+  if (before.name !== after.name || before.version === after.version) return false;
+  const range = declaredRange(after.entry, dep);
+  return satisfiesRange(was.version, range) === false && satisfiesRange(now.version, range) === true;
+}
+
+/**
  * Every consumer whose resolved major for some dependency moved.
  *
  * package.json only governs DIRECT dependencies. A bare `npm update` also
@@ -707,8 +729,11 @@ const label = (instance) =>
  * fixture) for a noisy stop on ordinary updates, which is the worse failure
  * for an unattended job: a run that cries wolf every month gets ignored, and
  * then the real one is ignored too.
+ *
+ * With `acceptRequired`, a crossing the dependent's own new release requires
+ * (see `isRequiredCrossing`) is described in `accepted` instead of failing.
  */
-export function lockfileFailures(beforePackages, afterPackages) {
+export function lockfileFailures(beforePackages, afterPackages, { acceptRequired = false, accepted = [] } = {}) {
   const out = [];
 
   // BY MATCHED INSTANCE. A summary of the tree can hold perfectly still while
@@ -1008,6 +1033,18 @@ export function lockfileFailures(beforePackages, afterPackages) {
           out.push(
             `${label(pair.before)} now resolves ${dep} to a version this job cannot parse (${was.version} -> ${now.version}), so it cannot rule out a breaking move.`,
           );
+        } else if (wasId !== nowId && acceptRequired && isRequiredCrossing(pair, dep, was, now)) {
+          // Only this edge is settled. The child pair is still queued below,
+          // so every step underneath answers for itself.
+          accepted.push({
+            dep,
+            from: was.version,
+            to: now.version,
+            by: pair.after.name,
+            byFrom: pair.before.version,
+            byTo: pair.after.version,
+            range: declaredRange(pair.after.entry, dep),
+          });
         } else if (wasId !== nowId) {
           const kind =
             majorOf(was.version) !== majorOf(now.version)
@@ -1237,7 +1274,7 @@ export function isWalkableLock(lock) {
   return isObject(lock?.packages) && isObject(lock.packages[""]);
 }
 
-export function allFailures({ manifestBefore, manifestAfter, lockBefore, lockAfter, workspaces = {} }) {
+export function allFailures({ manifestBefore, manifestAfter, lockBefore, lockAfter, workspaces = {}, acceptRequired = false }) {
   // Fail closed on a lockfile shape the walk cannot see. A lockfileVersion 1
   // file has no `packages` map at all, so falling through to `{}` here would
   // seed no root consumer and wave every transitive change past the check --
@@ -1373,7 +1410,7 @@ export function allFailures({ manifestBefore, manifestAfter, lockBefore, lockAft
 
   return [
     ...manifestFailures(manifestBefore, manifestAfter),
-    ...lockfileFailures(lockBefore.packages, lockAfter.packages),
+    ...lockfileFailures(lockBefore.packages, lockAfter.packages, { acceptRequired }),
   ];
 }
 
@@ -2266,7 +2303,7 @@ export function lockstepMembers({ lockBefore, lockBulk }) {
   return [...new Set(lockstepPairs({ lockBefore, lockBulk }).flatMap(({ names }) => names))].sort();
 }
 
-export function updateSummary({ manifestBefore, manifestAfter, lockBefore, lockAfter, workspaces = {} }) {
+export function updateSummary({ manifestBefore, manifestAfter, lockBefore, lockAfter, workspaces = {}, acceptRequired = false }) {
   const isObject = (v) => typeof v === "object" && v !== null;
   const walkable = isObject(lockBefore?.packages) && isObject(lockAfter?.packages);
   // What a side actually puts on disk: drop copies no platform can ever
@@ -2413,6 +2450,26 @@ export function updateSummary({ manifestBefore, manifestAfter, lockBefore, lockA
     if (direct.length) lines.push("", "### Direct", "", ...direct);
     if (transitive.length) lines.push("", "### Transitive", "", ...transitive);
   }
+  if (acceptRequired && isWalkableLock(lockBefore) && isWalkableLock(lockAfter)) {
+    const accepted = [];
+    lockfileFailures(lockBefore.packages, lockAfter.packages, { acceptRequired, accepted });
+    const steps = new Map();
+    for (const { dep, from, to, by, byFrom, byTo, range } of accepted) {
+      const step = `\`${dep}\` ${from} → ${to}`;
+      if (!steps.has(step)) steps.set(step, new Set());
+      steps.get(step).add(`\`${by}\` ${byFrom} → ${byTo} (\`${range}\`)`);
+    }
+    if (steps.size) {
+      lines.push(
+        "",
+        "### Breaking steps in indirect dependencies",
+        "",
+        "Each was required by a new release of the package that depends on it:",
+        "",
+        ...[...steps].sort().map(([step, by]) => `- ${step}, required by ${[...by].sort().join(", ")}`),
+      );
+    }
+  }
   if (!walkable) {
     lines.push(
       "",
@@ -2437,6 +2494,14 @@ export function packageManagerOf({ pnpmLock, npmLock }) {
 }
 
 export const LOCKFILE_OF = { npm: "package-lock.json", pnpm: "pnpm-lock.yaml" };
+
+// Set by the workflow's `accept-required-majors` input. An environment
+// variable rather than an argument, so every call in a job answers by the
+// same rule: a hold-back pass and a publish check that disagreed would build
+// a batch only to refuse it. Anything but exactly `true` is off. Only an npm
+// tree reads it: pnpm's lockfile records a range for peer edges alone, and
+// taking those steps while holding back every other would be half a rule.
+const acceptRequiredFromEnv = () => process.env.ACCEPT_REQUIRED_MAJORS === "true";
 
 function gatherInputs() {
   // The `./` prefix makes the pathspec relative to the working directory,
@@ -2511,6 +2576,7 @@ function gatherInputs() {
     workspaces,
     lockfile,
     packageManager,
+    acceptRequired: acceptRequiredFromEnv(),
   };
 }
 
@@ -2663,10 +2729,15 @@ function main() {
     return;
   }
 
-  const failures = allFailures(gatherInputs());
+  const inputs = gatherInputs();
+  const failures = allFailures(inputs);
   for (const failure of failures) console.error(`::error::${failure}`);
   if (failures.length) process.exit(1);
-  console.log("Dependency diff validated: no majors, no out-of-range moves.");
+  console.log(
+    inputs.acceptRequired
+      ? "Dependency diff validated: no direct majors, no indirect ones a dependent's new release doesn't require, no out-of-range moves."
+      : "Dependency diff validated: no majors, no out-of-range moves.",
+  );
 }
 
 // Only when run directly, so importing this from a test does not shell out.

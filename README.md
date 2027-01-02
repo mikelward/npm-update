@@ -182,6 +182,26 @@ blocked each package, and they stay held until someone does the migration
 deliberately — which is the point, since that migration is exactly what an
 unattended weekly job must not attempt.
 
+Most of those crossings are ones the package itself asked for: its new release
+declares `entities ^9.0.0` where the old one declared `^8.0.0`. A consumer can
+take them with the batch:
+
+```yaml
+    with:
+      accept-required-majors: true
+```
+
+A breaking step is then accepted when the package that depends on it moved to
+a new version whose own range excludes the old copy and admits the new one.
+The PR body lists each one under **Breaking steps in indirect dependencies**,
+and the consumer's own checks are what test it. Everything else is still held
+back: a step nobody asked for (an unchanged `*` or `>=x` range drifting to a
+new major), a range or version the checker cannot read, and any major of a
+direct dependency. Nothing about resolving changes, so npm applies the
+`.npmrc` `min-release-age` cooldown to these versions as to any other. It has
+no effect on a pnpm tree, whose lockfile records few of those ranges. Off by
+default.
+
 A breaking crossing is not the only thing held back. A batch can also leave a
 package resolving a version its own dependent no longer declares, with nothing
 moving at all: an `overrides` entry is authoritative for npm, so it pins a copy
